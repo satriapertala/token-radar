@@ -1,14 +1,14 @@
-// A working token-radar-01 entry point (Node 22, standard library only).
+// token-radar-01 · entry point (Node 22, standard library only).
 //
-// Flow: read the sealed snapshot from /input/snapshot.json (or --input <file|dir>), score every
-// pre-token protocol with lib/model.ts, emit the ranked board as /output/board.json, then copy this
-// repo's dashboard/ and screenshots/ into /output. Last of all it writes /output/dossier.json — the
-// judge's summary — using the vendored make.fun library.
+// Pipeline: load the sealed snapshot from /input/snapshot.json (or --input <file|dir>), run every
+// pre-token protocol through lib/model.ts, emit the ranked board to /output/board.json, then copy
+// this repo's dashboard/ and screenshots/ into /output. Finally it writes /output/dossier.json —
+// the judge's summary — via the vendored make.fun library.
 //
 // The dashboard is a fully static page (no framework, no network): dashboard/index.html, app.css and
-// app.js consume /output/data.js, which main.ts generates from the same board. Treat it as a starting
-// point: it covers the watchlist, states the model, and ships a farm plan per protocol. Change anything
-// you like — just keep the gate's shape.
+// app.js consume /output/data.js, which main.ts generates from the same board. It covers the
+// watchlist, states the model, and ships a farm plan per protocol — treat it as a starting point;
+// change anything, just keep the gate's shape.
 //
 // Outside the grader's container MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
@@ -21,12 +21,12 @@ import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 
-/** Scorer-side caps (reference/gate.json): the text cap only shapes bytes, the rest refuse outright. */
+/** Scorer-side caps (see reference/gate.json): the text cap only shapes bytes, the rest refuse outright. */
 const TEXT_MAX_BYTES = 65_536;
 const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-/** Pull the value after `--name` out of the argv, or fall back. Supports both --name v and --name=v. */
+/** Read the value following `--name` in argv, or fall back. Accepts both --name v and --name=v. */
 function arg(name: string, fallback: string): string {
   const at = process.argv.indexOf(`--${name}`);
   if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1]!;

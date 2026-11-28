@@ -1,13 +1,16 @@
-// token-radar's scoring core: feed it one sealed snapshot of the protocol universe,
-// get back one ranked board of pre-token protocols.
+// token-radar-01 · scoring engine
+// ---------------------------------------------------------------
+// Input: one sealed snapshot describing a universe of DeFi protocols.
+// Output: a single ranked board made exclusively of protocols that do NOT have a token yet.
 //
-// Coverage rule: every slug on the snapshot's watchlist is a hard floor — the board must carry all of
-// them. On top of that the board may surface "early" picks: pre-token protocols sitting below the
-// watchlist's TVL floor. Those early rows are the whole point of a radar. Protocols that already have a
-// live token (market cap / CoinGecko id / symbol present) never enter the ranking; they are parked in a
-// separate "live" list and shown with the market's own numbers.
+// Coverage contract: every slug the snapshot lists on its watchlist MUST appear on the board — that
+// list is the floor, not a suggestion. Beyond the floor the model may add "early" rows: pre-token
+// protocols whose TVL sits under the watchlist threshold. Early rows are what makes this a radar
+// instead of a leaderboard. Anything that already trades (market cap, CoinGecko id, or a ticker on
+// record) is disqualified from ranking and parked in a separate "live" list, displayed with the
+// market's own numbers rather than a model guess.
 //
-// Implied value, radar-2, in five moves:
+// Implied value (model radar-2), computed in five moves:
 //
 //   base       = tvl_usd x BASE_MULTIPLE
 //   growth     = clamp(change_7d, -60, 120) per cent
@@ -16,13 +19,13 @@
 //                (age unknown: UNKNOWN_AGE_DAYS) x categoryMult(category)
 //   implied    = max(1, round(base x growthMult x maturity x catMult))
 //
-// radar-2's two ideas over the baseline: growth is asymmetric (a 10% inflow is worth more
-// signal than a 10% bleed is a penalty, so they get different weights), and categories carry a
-// premium reflecting how much airdrop wealth each sector has historically handed out. All constants
-// live in MODEL, are printed on the dashboard, and are tweakable in spirit — no protocol name is ever
-// special-cased; one function scores every row.
+// What radar-2 adds over a plain TVL multiple: growth is weighted asymmetrically (a 10% inflow is
+// worth more signal than a 10% outflow is a penalty — they use different weights), and each sector
+// carries a premium reflecting how much airdrop wealth it has historically distributed. Every knob
+// lives in MODEL, is printed on the dashboard, and may be retuned. Nothing is keyed on a protocol
+// name; one function scores every row identically.
 
-/** One protocol as the sealed snapshot records it: these ten fields, nothing more. */
+/** One protocol exactly as the sealed snapshot records it: these ten fields, no extras. */
 export interface SnapshotProtocol {
   slug: string;
   name: string;
@@ -36,7 +39,7 @@ export interface SnapshotProtocol {
   symbol: string | null;
 }
 
-/** The full snapshot document. */
+/** Shape of the whole snapshot document. */
 export interface Snapshot {
   as_of: string;
   source: string;
@@ -45,7 +48,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-/** The house model's knobs — the dashboard names each one and the formula quotes it. */
+/** The model's knobs — each one is named on the dashboard and quoted inside the formula. */
 export interface ModelConstants {
   base_multiple: number;
   growth_weight: number;
@@ -72,13 +75,13 @@ export const MODEL: ModelConstants = {
   unknown_age_days: 400,
 };
 
-/** The model's version string; the dashboard headline and the dossier both quote it. */
+/** Version tag for this scoring model; the dashboard headline and the dossier both print it. */
 export const MODEL_VERSION = 'radar-2';
 
 /**
- * Category premium: how much one dollar of TVL tends to convert into future airdrop value, per sector.
- * Calibrated once against where airdrop wealth has historically concentrated (Lending, CDP, RWA and
- * DEX pay the big ones; long-tail sectors pay little). Anything unlisted gets a neutral 1.0.
+ * Sector premium: how many future airdrop dollars one dollar of TVL has historically turned into,
+ * per category. Calibrated once against where airdrop money has concentrated — Lending, CDP, RWA
+ * and DEX paid the big ones; the long tail pays little. Anything unlisted scores a neutral 1.0.
  */
 const CATEGORY_MULT: Readonly<Record<string, number>> = {
   'Lending': 1.15,
@@ -94,26 +97,26 @@ const CATEGORY_MULT: Readonly<Record<string, number>> = {
   'Insurance': 1.0,
 };
 
-/** A category's premium; unknown (or absent) categories are neutral. */
+/** A sector's premium; a missing or unknown category is treated as neutral. */
 export function categoryMult(category: string | null): number {
   if (category === null) return 1.0;
   return CATEGORY_MULT[category] ?? 1.0;
 }
 
-/** Cap on how many below-floor pre-token protocols the early radar adds, best TVL first. */
+/** How many below-floor pre-token protocols the early radar may add, strongest TVL first. */
 export const EARLY_ROWS = 160;
 
 /** Cap on the dashboard's live-token side table, ordered by market cap. */
 export const LIVE_ROWS = 24;
 
-/** One actionable step of a farm plan: what to do, what it costs, how long it takes. */
+/** One actionable farm-plan step: what to do, what it costs, how long it takes. */
 export interface FarmStep {
   text: string;
   cost: string;
   time: string;
 }
 
-/** A row of board.json — everything the gate and the dossier need about one ranked protocol. */
+/** A board.json row — everything the gate and the dossier need about one ranked protocol. */
 export interface BoardRow {
   rank: number;
   slug: string;
@@ -140,7 +143,7 @@ export interface BoardRow {
   farm_steps: string[];
 }
 
-/** The slimmer row shape the dashboard's data.js carries; the page expands it with its own farm plan. */
+/** The slimmer row the dashboard's data.js carries; the page expands it with its own farm plan. */
 export interface RadarRow {
   rank: number;
   slug: string;
@@ -158,7 +161,7 @@ export interface RadarRow {
   category_multiplier: number;
 }
 
-/** A protocol that already trades: the board shows the market's cap here, never a model's guess. */
+/** A protocol that already trades: the board shows the market cap here, never a model estimate. */
 export interface LiveRow {
   slug: string;
   name: string;
@@ -169,7 +172,7 @@ export interface LiveRow {
   change_7d: number | null;
 }
 
-/** The complete dataset the dashboard renders. */
+/** Everything the dashboard needs to render, in one object. */
 export interface RadarData {
   as_of: string;
   source: string;
@@ -184,7 +187,7 @@ export interface RadarData {
   live: LiveRow[];
 }
 
-/** Thrown when the input isn't a snapshot this model can score. */
+/** Raised when the input is not a snapshot this model can score. */
 export class SnapshotError extends Error {
   constructor(message: string) {
     super(message);
@@ -199,7 +202,7 @@ function finite(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
-/** Whole days between the snapshot date and a listing date, floored at 0; null if either is absent/bad. */
+/** Whole days between the snapshot date and a listing date, floored at 0; null if either is absent or malformed. */
 export function ageDays(asOf: string, listedAt: string | null): number | null {
   if (listedAt === null) return null;
   const a = Date.parse(`${asOf}T00:00:00Z`);
@@ -213,8 +216,8 @@ export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: Mo
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
-  // Asymmetric growth: inflow (positive) is weighted above outflow (negative). A shrinking TVL is a
-  // stronger warning than the equal rise is a cheer — but neither side dominates the score.
+  // Asymmetric growth: inflow (positive) is weighted above outflow (negative). Shrinking TVL is a
+  // stronger warning than the equivalent rise is a cheer — yet neither side owns the score.
   const weight = growthPct >= 0 ? model.growth_up_weight : model.growth_down_weight;
   const growthMult = 1 + (growthPct / 100) * weight;
   const ageForModel = age ?? model.unknown_age_days;
@@ -225,7 +228,7 @@ export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: Mo
   return { implied, growthPct, growthMult, maturityMult, categoryMult: catMult, age };
 }
 
-/** DefiLlama's naming convention: a name that ends in a release number is a pool of a bigger protocol. */
+/** DefiLlama naming convention: a name ending in a release number is a pool of a bigger protocol. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 
 /** True when the record shows no token of any kind: no market cap, no CoinGecko id, no symbol. */
@@ -233,12 +236,12 @@ export function isPreToken(p: SnapshotProtocol): boolean {
   return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
 }
 
-/** Board-eligible: pre-token, not an exchange (CEX), not a versioned sub-pool. */
+/** Eligible for the board: pre-token, not an exchange (CEX), not a versioned sub-pool. */
 export function isRankable(p: SnapshotProtocol): boolean {
   return isPreToken(p) && p.category !== 'CEX' && !VERSIONED.test(p.name);
 }
 
-/** The snapshot's protocols keyed by slug. */
+/** The snapshot's protocols indexed by slug. */
 function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
   return new Map(protocols.map((p) => [p.slug, p]));
 }
@@ -255,14 +258,14 @@ export interface BoardSummary {
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
-  // The watchlist is the coverage floor. A slug the snapshot no longer carries simply can't be scored,
-  // but every slug that exists is taken — coverage is never left to chance.
+  // The watchlist is the coverage floor. A slug the snapshot no longer carries simply can't be
+  // scored, but every slug that exists is taken — coverage is never left to chance.
   for (const slug of snapshot.watchlist) {
     const p = index.get(slug);
     if (p !== undefined) chosen.set(slug, p);
   }
-  // Early radar: rankable pre-token protocols below the floor, strongest TVL first, capped. They only
-  // fill gaps — a watchlist pick always keeps its seat.
+  // Early radar: rankable pre-token protocols below the floor, strongest TVL first, capped. They
+  // only fill gaps — a watchlist pick always keeps its seat.
   const early = snapshot.protocols
     .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
     .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
@@ -303,7 +306,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
-/** One step flattened to a single string (action + cost + time), padded/trimmed into 20..600 chars. */
+/** Flatten one step to a single string (action + cost + time), padded/trimmed into 20..600 chars. */
 export function stepText(step: FarmStep): string {
   let s = `${step.text} Cost: ${step.cost}. Time: ${step.time}.`;
   if (s.length > 600) s = `${s.slice(0, 596)}...`;
@@ -332,7 +335,7 @@ function holdDaysFor(age: number | null): number {
   return 30;
 }
 
-/** The category-appropriate action, written so a farmer can actually follow it. */
+/** The category-appropriate action, written so an actual farmer could follow it. */
 function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
   const c = (p.category ?? '').toLowerCase();
   const name = p.name;
@@ -350,8 +353,8 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
 }
 
 /**
- * A protocol's farm plan: six concrete steps with a cost and a time on each. Everything is derived from
- * the record itself — category, chains, TVL, age — so the plan is never a hand-written list of names.
+ * A protocol's farm plan: six concrete steps, each with a cost and a time. Everything derives from
+ * the record itself — category, chains, TVL, age — so no plan is a hand-written list of names.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);

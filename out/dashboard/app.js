@@ -1,7 +1,7 @@
-// Token Radar's dashboard logic — plain JavaScript, no framework, no network. It reads window.RADAR
-// (written next to dashboard/ by main.ts) and renders three things: the ranked board as a sortable,
-// filterable table; a per-protocol detail drawer showing the model's own inputs; and the protocol's
-// six-step farm plan. Every byte it displays lives in data.js.
+// Token Radar page logic — vanilla JavaScript, zero dependencies, zero network calls. It reads
+// window.RADAR (written next to dashboard/ by main.ts) and renders three things: the ranked board as
+// a sortable, filterable table; a per-protocol detail drawer exposing the model's own inputs; and the
+// protocol's six-step farm plan. Every byte it displays lives in data.js.
 (function () {
   'use strict';
 
@@ -11,6 +11,7 @@
   var state = { q: '', category: 'all', tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
 
   var usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  // Compact money formatting: big numbers shrink to B/M/K, small ones print in full.
   function fmtUsd(n) {
     if (n === null || n === undefined || !isFinite(n)) return 'n/a';
     if (Math.abs(n) >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
@@ -28,9 +29,9 @@
     return Math.max(0, Math.round(days)) + 'd';
   }
   // The model restated in the page. For each visible row we recompute the implied value from the raw
-  // snapshot figures and compare it to the number board.json shipped — so the page's arithmetic and the
-  // board's data are provably the same. radar-2 quirks included: asymmetric growth weights and a
-  // per-category premium for historical airdrop wealth.
+  // snapshot figures and hold it next to the number board.json shipped — so the page's arithmetic and
+  // the board's data can be checked against each other. radar-2 quirks included: asymmetric growth
+  // weights and a per-category premium for historical airdrop wealth.
   function categoryMultOf(category) {
     var TABLE = { 'Lending': 1.15, 'CDP': 1.15, 'RWA': 1.2, 'DEX': 1.1, 'Derivatives': 1.1, 'Liquid Staking': 1.05, 'Restaking': 1.05, 'Yield': 1.05, 'Launchpad': 1.05 };
     return category === null || category === undefined ? 1 : (TABLE[category] || 1);
@@ -44,7 +45,7 @@
     return Math.max(1, Math.round(row.tvl_usd * model.base_multiple * growthMult * maturity * categoryMultOf(row.category)));
   }
 
-  // Tiny DOM builder: el('tag', attrs, ...children). Children may be nodes, arrays or strings.
+  // Small DOM helper: el('tag', attrs, ...children). Children may be nodes, arrays or plain strings.
   function el(tag, attrs) {
     var node = document.createElement(tag);
     if (attrs) {
@@ -66,9 +67,9 @@
     return node;
   }
 
-  // The farm plan generator mirrors exactly what main.ts writes into board.json: category, chains, TVL
-  // and age decide the action, the capital tier, the hold window and every cost/time line. No protocol
-  // name is special-cased anywhere.
+  // The farm-plan generator mirrors exactly what main.ts writes into board.json: category, chains,
+  // TVL and age pick the action, the capital tier, the hold window and each cost/time line. No
+  // protocol name is special-cased anywhere.
   function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
   function capitalFor(p) {
     if (p.tvl_usd >= 5e9) return 250;
@@ -146,6 +147,8 @@
       return hay.indexOf(q) >= 0;
     });
   }
+  // Sorting: the active column flips direction on a second click, a new column starts descending.
+  // Ties fall back to slug order so the board never flickers between renders.
   function sortedRows(list) {
     var key = state.sort;
     return list.slice().sort(function (a, b) {

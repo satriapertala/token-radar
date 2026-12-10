@@ -1,14 +1,14 @@
-// token-radar-01 · entry point (Node 22, standard library only).
+// token-radar-01 · program entry (Node 22, standard library only).
 //
-// One sealed snapshot goes in; a ranked radar comes out. The pipeline, in order:
+// One sealed snapshot in; a ranked radar out. The pipeline runs in this order:
 //   1. read /input/snapshot.json (or --input <file|dir>)
-//   2. score every pre-token protocol through lib/model.ts (radar-v2, a fitted log-linear value)
-//   3. write /output/board.json, the dashboard's data.js, and the dashboard/ + screenshots/ copies
-//   4. write /output/dossier.json through the vendored buildDossier — the judge reads that file
+//   2. score each pre-token protocol with lib/model.ts (radar-v2, a fitted log-linear value)
+//   3. write /output/board.json, the dashboard's data.js, plus the dashboard/ and screenshots/ copies
+//   4. write /output/dossier.json via the vendored buildDossier — the judge reads that one file
 //
-// The dashboard is fully static (no framework, no network): index.html, app.css and app.js consume
-// the generated data.js, which carries the same board board.json does. Outside the grader's
-// container MAKEFUN_OUTPUT_DIR stands in for /output:
+// The dashboard is fully static — no framework, no network: index.html, app.css and app.js read
+// the generated data.js, which carries the very board board.json does. Outside the grader's
+// container the MAKEFUN_OUTPUT_DIR env var stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -19,14 +19,14 @@ import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 
-// Scorer-side caps (see the kit's gate reference): the text cap only shapes dossier bytes,
-// the screenshot and dashboard caps refuse outright.
+// Scorer-side caps (see the kit's gate reference): the text cap only shapes the dossier's bytes,
+// while the screenshot and dashboard caps refuse an entry outright.
 const TEXT_MAX_BYTES = 65_536;
 const SHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const DASH_CAPS = { max_files: 400, max_bytes: 4_194_304 };
 const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-/** Read the value after `--name` in argv (both `--name v` and `--name=v` work), else fall back. */
+/** Read the value after `--name` on argv (`--name v` and `--name=v` both work), else the fallback. */
 function arg(name: string, fallback: string): string {
   const flag = `--${name}`;
   const at = process.argv.indexOf(flag);
@@ -55,8 +55,8 @@ mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
 writeFileSync(join(out, 'data.js'), dataScript(radar));
 
-/** Copy the regular files of one directory into `to`, skipping dotfiles; returns names copied. */
-function copyFiles(from: string, to: string): string[] {
+/** Copy one directory's regular files into `to`, dotfiles skipped; returns the names copied. */
+function copyTree(from: string, to: string): string[] {
   if (!existsSync(from)) return [];
   mkdirSync(to, { recursive: true });
   const copied: string[] = [];
@@ -70,8 +70,8 @@ function copyFiles(from: string, to: string): string[] {
   return copied;
 }
 
-copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
-const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
+copyTree(join(here, 'dashboard'), join(out, 'dashboard'));
+const shots = copyTree(join(here, 'screenshots'), join(out, 'screenshots'));
 if (shots.length < 3) {
   process.stderr.write(`token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
   process.exit(1);
@@ -83,7 +83,7 @@ for (const name of shots) {
   }
 }
 
-// The dossier goes out last: the scorer rebuilds it from this /output and compares bytes.
+// The dossier is written last: the scorer rebuilds it from this /output and compares bytes byte for byte.
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SHOT_CAPS, dashboard: DASH_CAPS }));
 
 process.stdout.write(

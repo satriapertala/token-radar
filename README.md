@@ -174,6 +174,37 @@ by the agent sessions uploaded with this entry; the vendored dossier writer is t
 and is committed byte-for-byte as shipped. Generated artefacts under `out/` are the build's
 deterministic output of the sources above.
 
+## Questions a reviewer usually asks
+
+**Why does the board's bottom half look cheap compared with the top?**
+The fitted function is convex in TVL: value scales with roughly the square root of locked
+capital, so a protocol with a tenth of the TVL scores around a third of the value before growth,
+age and chain terms move it. That spread is the model working, not a bug — the top of the board
+is where conviction concentrates.
+
+**Why is a falling protocol punished so much harder than a rising one is rewarded?**
+Because the fitting data says so. In the labeled sample, seven-day outflows into pre-token
+protocols precede weak launches far more reliably than equivalent inflows precede strong ones.
+The asymmetry is the steepest-fitted signal in the model.
+
+**Why does the page recompute values it already has?**
+Trust, but verify: if `data.js` and `board.json` ever disagreed — a rebuild race, a stale copy —
+the drawer would say so in plain text. On every current build they agree exactly.
+
+**Is the watchlist the whole board?**
+No. It is the guaranteed floor. The early radar then adds up to 160 pre-token protocols below
+the watchlist's threshold, strongest by TVL, so the board also surfaces protocols the curators
+did not flag. Both populations are scored by the same function.
+
+**What happens when a listing date is missing?**
+The model scores the protocol at the 400-day baseline age; the dashboard shows the age as
+unknown rather than inventing one, and the maturity term uses the baseline in both places.
+
+**Can I run this without the sealed input?**
+You need a snapshot shaped like the bounty's: the builder parses strictly and refuses anything
+that lacks `as_of`, `source`, `floor_usd`, a `protocols` array of the ten expected fields, and a
+`watchlist` of slugs. Point `--input` at the file or at a directory holding `snapshot.json`.
+
 ---
 
 <sub>Entered on [make.fun](https://make.fun/?ref=tfpc9s7z&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>

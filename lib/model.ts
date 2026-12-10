@@ -85,7 +85,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** Version tag for this scoring model; the dashboard headline and the dossier both print it. */
-export const MODEL_VERSION = 'radar-3-fit';
+export const MODEL_VERSION = 'radar-v2';
 
 /** A below-floor pre-token protocol's multiplier from its seven-day TVL change (asymmetric). */
 export function growthMultOf(model: ModelConstants, growthPct: number): number {

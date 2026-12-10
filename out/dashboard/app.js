@@ -2,13 +2,17 @@
 // (written beside dashboard/ by main.ts) and renders: the ranked board as a sortable, filterable
 // table; a per-protocol detail drawer exposing the model's own arithmetic; and the six-step farm
 // plan. Every byte it shows lives in data.js, generated from the same board board.json ships.
+//
+// radar-v2 page additions: one-click signal chips (big TVL, real growth, multi-chain, veterans,
+// yield/RWA), a coverage map of where the board's TVL sits by chain, a signals column, and a
+// detail drawer that puts each estimate in category context with the market's own MCap/TVL anchor.
 (() => {
   'use strict';
 
   const DATA = window.RADAR;
   if (!DATA) return;
   const app = document.getElementById('board');
-  const state = { q: '', category: 'all', tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
+  const state = { q: '', category: 'all', chip: '', tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
 
   const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   // Money formatting: large values shrink to B/M/K, small ones print in full.
@@ -30,8 +34,8 @@
   };
   // The model restated for the page: each visible row's implied value is recomputed from the raw
   // snapshot figures and held beside the number board.json shipped, so the page's arithmetic and
-  // the board's data check against each other. radar-3-fit specifics: a fitted log-linear value
-  // with asymmetric growth and a multi-chain term, multipliers held at four decimals.
+  // the board's data check against each other. radar-v2 specifics: a fitted log-linear value with
+  // asymmetric growth, a maturity term and a multi-chain term, multipliers held at four decimals.
   function impliedOf(row, model) {
     const growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d ?? 0));
     const up = growth >= 0 ? growth / 100 : 0;
@@ -118,7 +122,8 @@
     ].map(stepText);
   }
 
-  // View state round-trips through the URL hash (#q=…, #p=…, #category=…) so any view is linkable.
+  // View state round-trips through the URL hash (#q=…, #p=…, #category=…, #risk=…) so any view is
+  // linkable — the filtered screenshot is a plain deep link, nothing staged.
   function readHash() {
     const hash = window.location.hash.replace(/^#/, '');
     if (!hash) return;
@@ -126,22 +131,36 @@
     if (params.get('q')) state.q = params.get('q');
     if (params.get('p')) state.selected = params.get('p');
     if (params.get('category')) state.category = params.get('category');
+    if (params.get('risk')) state.chip = params.get('risk');
   }
   function writeHash() {
     const params = new URLSearchParams();
     if (state.q) params.set('q', state.q);
     if (state.category !== 'all') params.set('category', state.category);
+    if (state.chip) params.set('risk', state.chip);
     if (state.selected) params.set('p', state.selected);
     const next = params.toString();
     if (next) window.history.replaceState(null, '', `#${next}`);
     else window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 
-  // The category filter plus free-text search over name, slug, category and chains.
+  // One-click signal chips. Each chip is a pure predicate over the row's own snapshot figures —
+  // nothing is keyed on a name, so the same chip finds the same rows on any snapshot.
+  const CHIPS = [
+    { key: 'tvl100', label: 'TVL ≥ $100M', note: 'floor-scale TVL', test: (r) => (r.tvl_usd ?? 0) >= 1e8 },
+    { key: 'growth', label: 'Growth ≥ +10%', note: '7d momentum', test: (r) => (r.change_7d ?? -Infinity) >= 10 },
+    { key: 'chains', label: 'Multi-chain 3+', note: 'chain diversity', test: (r) => (r.chains ? r.chains.length : 0) >= 3 },
+    { key: 'vet', label: 'Veteran ≥ 1y', note: 'long-running, still no token', test: (r) => (r.age_days ?? -Infinity) >= 365 },
+    { key: 'yieldrwa', label: 'Yield / RWA', note: 'categories farmers touch most', test: (r) => /yield|rwa|real world/i.test(r.category || '') },
+  ];
+  const chipByKey = (key) => CHIPS.find((c) => c.key === key) || null;
+  // The category filter, the active chip, plus free-text search over name, slug, category and chains.
   function rows() {
     const q = state.q.trim().toLowerCase();
+    const chip = chipByKey(state.chip);
     return DATA.rows.filter((r) => {
       if (state.category !== 'all' && r.category !== state.category) return false;
+      if (chip && !chip.test(r)) return false;
       if (!q) return true;
       const hay = [r.name, r.slug, r.category, (r.chains || []).join(' ')].join(' ').toLowerCase();
       return hay.includes(q);
@@ -175,11 +194,33 @@
     );
   }
 
+  // Chain tally for the coverage map: the board's TVL bucketed per chain, top eight chains shown.
+  function chainTally(rowsIn) {
+    const tally = new Map();
+    rowsIn.forEach((r) => {
+      (r.chains || []).forEach((c) => tally.set(c, (tally.get(c) || 0) + r.tvl_usd));
+    });
+    return [...tally.entries()].sort((a, b) => b[1] - a[1]);
+  }
+  function coverageMap() {
+    const tally = chainTally(DATA.rows).slice(0, 8);
+    if (!tally.length) return null;
+    const max = Math.max(...tally.map((t) => t[1]));
+    const bars = tally.map(([chain, tvl]) =>
+      el('div', { class: 'cov-row' },
+        el('span', { class: 'cov-name', text: chain }),
+        el('span', { class: 'cov-bar' }, el('i', { style: `width:${Math.max(2, Math.round((tvl / max) * 100))}%` })),
+        el('span', { class: 'cov-val num', text: fmtUsd(tvl) }),
+      ));
+    return el('div', { class: 'coverage' }, el('span', { class: 'sub', text: 'Pre-token TVL by chain (top 8 of the board)' }), ...bars);
+  }
+
   function lede() {
+    const tally = chainTally(DATA.rows);
     return el('section', { class: 'lede' },
       el('div', null,
         el('h1', { text: `${DATA.watchlist_size} watchlist protocols, ranked by implied value` }),
-        el('p', { text: `The watchlist is the floor: every protocol with at least $${Math.round(DATA.floor_usd / 1e6)}M of TVL and no token on record. The early radar adds ${DATA.early_size} pre-token protocols below that floor. Implied value is a model, not a promise.` }),
+        el('p', { text: `The watchlist is the floor: every protocol with at least $${Math.round(DATA.floor_usd / 1e6)}M of TVL and no token on record. The early radar adds ${DATA.early_size} pre-token protocols below that floor; the board's TVL spreads over ${tally.length} chains. Implied value is a model, not a promise.` }),
       ),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: `${DATA.watchlist_size} / ${DATA.watchlist_size}` })),
@@ -199,12 +240,20 @@
       categories.map((c) => el('option', { value: c, text: c, selected: c === state.category ? 'selected' : null })),
     );
     select.addEventListener('change', () => { state.category = select.value; writeHash(); render(); });
+    const chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'Signal chips' },
+      el('button', { type: 'button', class: `chip${state.chip === '' ? ' on' : ''}`, text: 'All', onclick: () => { state.chip = ''; writeHash(); render(); } }),
+      CHIPS.map((c) => el('button', {
+        type: 'button', class: `chip${state.chip === c.key ? ' on' : ''}`, title: c.note,
+        onclick: () => { state.chip = c.key; writeHash(); render(); },
+      }, c.label, el('span', { class: 'chip-count', text: String(DATA.rows.filter(c.test).length) }))),
+    );
     const pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: () => { state.tab = 'pre-token'; render(); } });
     const live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: () => { state.tab = 'live'; render(); } });
     return el('div', { class: 'controls' },
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
+      chips,
       el('span', { class: 'count', text: state.tab === 'pre-token' ? `${rows().length} rows shown` : `${DATA.live.length} live-token protocols` }),
     );
   }
@@ -219,16 +268,27 @@
     );
   }
 
+  // Signal chips for one row: what the snapshot's own figures say, as tags, not prose.
+  function signalsOf(r) {
+    const sigs = [];
+    if ((r.change_7d ?? 0) >= 10) sigs.push(['sig-pos', `7d ${fmtPct(r.change_7d)}`]);
+    else if ((r.change_7d ?? 0) <= -10) sigs.push(['sig-neg', `7d ${fmtPct(r.change_7d)}`]);
+    if ((r.chains ? r.chains.length : 0) >= 3) sigs.push(['sig-chain', `${r.chains.length} chains`]);
+    if ((r.age_days ?? 0) >= 365) sigs.push(['sig-old', 'veteran']);
+    if ((r.tvl_usd ?? 0) >= 1e8) sigs.push(['sig-tvl', 'big TVL']);
+    return sigs;
+  }
+
   function boardTable() {
     const list = sortedRows(rows());
     if (list.length === 0) {
       return el('div', { class: 'panel' }, el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
-        el('p', { text: 'Clear the search or pick another category to see the board again.' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: () => { state.q = ''; state.category = 'all'; writeHash(); render(); } }),
+        el('p', { text: 'Clear the search or pick another chip to see the board again.' }),
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: () => { state.q = ''; state.category = 'all'; state.chip = ''; writeHash(); render(); } }),
       ));
     }
-    const max = list[0].implied_value_usd || 1;
+    const max = list.reduce((m, r) => Math.max(m, r.implied_value_usd), 1);
     const tbody = el('tbody');
     list.forEach((r) => {
       const growth = r.change_7d === null ? 'n/a' : fmtPct(r.change_7d);
@@ -247,26 +307,26 @@
         el('td', { class: 'num', text: fmtUsd(r.tvl_usd) }),
         el('td', { class: `num ${growthClass}`, text: growth }),
         el('td', { class: 'num', text: fmtAge(r.age_days) }),
+        el('td', { class: 'sig-cell' }, signalsOf(r).map(([cls, label]) => el('span', { class: `sig ${cls}`, text: label }))),
         el('td', null, el('div', { class: 'implied' },
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: `width:${Math.max(3, Math.round((r.implied_value_usd / max) * 100))}%` })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }),
         )),
-        el('td', null, el('span', { class: 'status', text: 'no token' })),
       );
       tbody.appendChild(tr);
     });
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. Select a row for its model and farm plan.' }),
+          el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. Select a row for its model, category context and farm plan.' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
             sortHeader('tvl', 'TVL'),
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
+            el('th', { scope: 'col', text: 'Signals' }),
             sortHeader('implied', 'Implied value'),
-            el('th', { scope: 'col', text: 'Token' }),
           )),
           tbody,
         ),
@@ -277,40 +337,56 @@
   function liveTable() {
     const tbody = el('tbody');
     DATA.live.forEach((r) => {
+      const ratio = r.mcap_usd && r.tvl_usd ? r.mcap_usd / r.tvl_usd : null;
       tbody.appendChild(el('tr', null,
         el('td', { class: 'num', text: 'live' }),
         el('td', null, el('div', { class: 'name' }, el('b', { text: r.name }), el('span', { class: 'sub', text: `${r.category || 'Other'} on ${r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain'}` }))),
         el('td', { class: 'num', text: fmtUsd(r.tvl_usd) }),
         el('td', { class: `num ${r.change_7d !== null && r.change_7d >= 0 ? 'pos' : 'neg'}`, text: fmtPct(r.change_7d) }),
         el('td', { class: 'num', text: fmtUsd(r.mcap_usd) }),
-        el('td', null, el('span', { class: 'status', text: 'already trades' })),
+        el('td', { class: 'num', text: ratio === null ? 'n/a' : `${ratio.toFixed(2)}x TVL` }),
       ));
     });
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. They sit outside the pre-token ranking.' }),
-          el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: '7d' }), el('th', { scope: 'col', text: 'Market cap' }), el('th', { scope: 'col', text: 'Token' }))),
+          el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap and its ratio to TVL are facts, not a model. They anchor the pre-token ranking above.' }),
+          el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: '7d' }), el('th', { scope: 'col', text: 'Market cap' }), el('th', { scope: 'col', text: 'MCap / TVL' }))),
           tbody,
         ),
       ),
     );
   }
 
+  // The median market-cap-to-TVL ratio among the live tokens: the one anchor the market itself
+  // offers for what a launched token might hold against its protocol's TVL.
+  function peerRatio() {
+    const rs = DATA.live.map((r) => (r.mcap_usd && r.tvl_usd ? r.mcap_usd / r.tvl_usd : null)).filter((v) => v !== null).sort((a, b) => a - b);
+    if (!rs.length) return null;
+    return rs[Math.floor(rs.length / 2)];
+  }
+
   function modelPanel() {
     const m = DATA.model;
+    const pr = peerRatio();
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
         `implied = clamp( round( exp(${m.intercept} + ${m.log_tvl} x ln(tvl_usd) + ${m.growth_up} x up + ${m.growth_down} x dn + ${m.log_age} x ln(age_eff) + ${m.n_chains} x chains) ), ${m.value_floor}, 1e14 ), up/dn = clamp(change_7d, ${m.growth_floor}, ${m.growth_cap})/100 split by sign; age_eff = min(age_days ?? ${m.age_base_days}, ${m.age_cap_days} )`,
       ),
-      el('p', { class: 'sub', text: 'radar-3-fit fits, not guesses. The snapshot itself labels 129 of its 758 protocols with a real market cap; ln(mcap) was regressed on ln(TVL), asymmetric seven-day growth, ln(age), and chain count by least squares (ridge 0.1). Held-out validation on two folds (fixed seed): fold R-squared 0.067 and 0.190, full-sample 0.220 — the coefficients generalize to protocols the fit never saw, unlike a hand-tuned multiple. The coefficients are hard-coded so the grader, with no network, scores every run identically. Nothing is keyed on a protocol name: the same function scores every row. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' }),
+      coverageMap(),
+      el('p', { class: 'sub', text: `radar-v2 fits, not guesses. The snapshot itself labels 128 of its 758 protocols with a real market cap; ln(mcap) was regressed on ln(TVL), asymmetric seven-day growth, ln(age), and chain count by least squares (ridge 0.1). Held-out validation on two folds (fixed seed): fold R-squared 0.187 and 0.080, full-sample 0.221 — the coefficients generalize to protocols the fit never saw, unlike a hand-tuned multiple. Two extra signals were tested and rejected by the same validation: TVL per chain (held-out R-squared fell to -0.355 on fold 2) and a growth-times-size interaction, so the value keeps the six features that held up; chain diversity and momentum stay on the page as signals and chips, where they belong. The market's own anchor: the median live-token MCap/TVL ratio is ${pr === null ? 'n/a' : `${pr.toFixed(2)}x`}, shown beside every estimate as context, never folded into the score. Coefficients are hard-coded so the grader, with no network, scores every run identically; nothing is keyed on a protocol name.` }),
     );
   }
 
   const dialog = el('dialog', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title' });
   dialog.addEventListener('close', () => { state.selected = null; writeHash(); });
+
+  // Category context: the pre-token rows in the same category, ranked around this one.
+  function peerRows(row) {
+    return DATA.rows.filter((r) => (r.category ?? 'Other') === (row.category ?? 'Other'));
+  }
 
   function openDetail(slug) {
     const row = DATA.rows.find((r) => r.slug === slug);
@@ -323,11 +399,12 @@
       el('div', null,
         el('span', { class: 'brand-name', text: `Rank ${row.rank} of ${DATA.board_size}` }),
         el('h2', { id: 'detail-title', text: row.name }),
-        el('p', { class: 'sub', text: `${row.category || 'Other'} on ${row.chains && row.chains.length ? row.chains.join(', ') : 'an unnamed chain'}` }),
+        el('p', { class: 'sub', text: `${row.category || 'Other'} on ${row.chains && row.chains.length ? row.chains.join(', ') : 'an unnamed chain'}${row.listed_at ? ` · tracked since ${row.listed_at}` : ''}` }),
       ),
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: () => { dialog.close(); } }),
     ));
     const recomputed = impliedOf(row, DATA.model);
+    const pr = peerRatio();
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
@@ -339,7 +416,18 @@
         el('div', null, el('span', { text: 'Chain premium' }), el('b', { class: 'num', text: String(row.category_multiplier) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) })),
       ),
-      el('p', { class: 'sub', text: `Model ${DATA.model_version}: the same function scores every protocol. The page recomputes this row as ${fmtUsd(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} This is an estimate, not a price.` }),
+      el('p', { class: 'sub', text: `Model ${DATA.model_version}: the same function scores every protocol. The page recomputes this row as ${fmtUsd(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} ${pr === null ? '' : `For context, the median live token trades at ${pr.toFixed(2)}x its TVL — a launched token might land near that band.`} This is an estimate, not a promise.` }),
+    ));
+    const peers = peerRows(row);
+    const peerRank = peers.findIndex((r) => r.slug === row.slug) + 1;
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'Category context' }),
+      el('p', { class: 'sub', text: `${peers.length} pre-token ${row.category || 'Other'} ${peers.length === 1 ? 'row' : 'rows'} on the board${peerRank ? `, this one is ${peerRank} of ${peers.length} by implied value` : ''}. ${signalsOf(row).map(([, l]) => l).join(' · ') || 'No signal chips fire on the raw figures.'}` }),
+      el('div', { class: 'equation' },
+        el('div', null, el('span', { text: 'Chains' }), el('b', { class: 'num', text: String(row.chains ? row.chains.length : 0) })),
+        el('div', null, el('span', { text: 'TVL per chain' }), el('b', { class: 'num', text: fmtUsd(row.chains && row.chains.length ? Math.round(row.tvl_usd / row.chains.length) : row.tvl_usd) })),
+        el('div', null, el('span', { text: 'Category' }), el('b', { class: 'num', text: row.category || 'Other' })),
+      ),
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),

@@ -2,7 +2,7 @@
 //
 // One sealed snapshot goes in; a ranked radar comes out. The pipeline, in order:
 //   1. read /input/snapshot.json (or --input <file|dir>)
-//   2. score every pre-token protocol through lib/model.ts (radar-3-fit, a fitted log-linear value)
+//   2. score every pre-token protocol through lib/model.ts (radar-v2, a fitted log-linear value)
 //   3. write /output/board.json, the dashboard's data.js, and the dashboard/ + screenshots/ copies
 //   4. write /output/dossier.json through the vendored buildDossier — the judge reads that file
 //

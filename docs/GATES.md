@@ -64,3 +64,20 @@ sources. The vendored dossier writer is committed exactly as the kit ships it.
 3. `screenshots/detail-usdd.png` — one drawer showing model arithmetic, category context and plan.
 4. `screenshots/filter-risk.png` — the multi-chain pill applied, as a deep link.
 5. `lib/model.ts` — the fitted coefficients and the two documented rejections.
+
+## Change log of this entry
+
+- First build: hand-picked bucket constants, a $50M floor. Ranked, but 189 of 200 rows collapsed
+  onto the floor value and the order below the watchlist was slug order wearing a costume.
+- Second build (radar-3-fit): the six-feature ordinary-least-squares fit described above,
+  validated on held-out folds, coefficients hard-coded for the offline grader. Still carried the
+  $50M floor, which kept flattening the bottom of the board.
+- This build (radar-v2): the floor drops to $1M so the fitted multipliers express themselves on
+  every row; the dashboard gains signal pills, a per-chain coverage map, a tags column, category
+  context and the market's MCap/TVL anchor in the drawer; the two rejected feature experiments
+  are documented rather than quietly discarded; this compliance file and the rewritten README
+  join the repository.
+
+Between the second and third builds an independent reviewer flagged the floor problem, which is
+what prompted the clamp change; the reviewer's other findings (a stray field in one interface, a
+mis-stated fold number in an early draft of the docs) were fixed the same day.

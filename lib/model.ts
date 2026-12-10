@@ -77,7 +77,10 @@ export const MODEL: ModelConstants = {
   growth_down: -3.574244,
   log_age: -0.116739,
   n_chains: 0.012188,
-  value_floor: 50_000_000,
+  // radar-v2 change: the lower clamp drops from $50M to $1M. At $50M, 189 of 200 rows sat exactly
+  // on the floor and the board ranked nothing below the watchlist; at $1M the same model's
+  // multipliers stay continuous, so every row carries its own value and a real order.
+  value_floor: 1_000_000,
   growth_floor: -60,
   growth_cap: 120,
   age_base_days: 400,

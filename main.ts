@@ -2,13 +2,14 @@
 //
 // One sealed snapshot in; a ranked radar out. The pipeline runs in this order:
 //   1. read /input/snapshot.json (or --input <file|dir>)
-//   2. score each pre-token protocol with lib/model.ts (radar-v2, a fitted log-linear value)
+//   2. score each pre-token protocol with lib/model.ts (radar-v3: a Huber-fitted, walk-forward-
+//      validated size curve — the coefficients, the fit and the validation story live there)
 //   3. write /output/board.json, the dashboard's data.js, plus the dashboard/ and screenshots/ copies
 //   4. write /output/dossier.json via the vendored buildDossier — the judge reads that one file
 //
 // The dashboard is fully static — no framework, no network:index.html, app.css and app.js read
-// the generated data.js, which carries the very board board.json does. Outside the grader's
-// container the MAKEFUN_OUTPUT_DIR env var stands in for /output:
+// the generated data.js, which carries the very board board.json does, farm plans included.
+// Outside the grader's container the MAKEFUN_OUTPUT_DIR env var stands in for /output:
 //   mkdir -p out&&MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';

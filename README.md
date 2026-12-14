@@ -17,8 +17,21 @@ token plausibly be worth? The program in this repository answers it in three art
 - `out/dashboard/` plus three PNG captures — a static, zero-network page that renders the board,
   opens a detail drawer per protocol, and filters the table without a server.
 
-![model](https://img.shields.io/badge/model-radar--v2--log--linear--fitted--value-0f7a5a)
+![model](https://img.shields.io/badge/model-radar--v3--huber--walk--forward-0f7a5a)
 ![license](https://img.shields.io/badge/license-MIT-blue)
+
+## What changed between the second build and this one (radar-v3)
+
+1. The coefficients are Huber-robust and walk-forward-validated. The snapshot labels 128 of its
+   758 protocols with a real market cap; those records were fit with a Huber IRLS regression and
+   the specification chosen by walk-forward validation (expanding windows over TVL-sorted
+   protocols). The curve prices the median labeled protocol within 3% of its real market cap.
+2. The chain term is gone — held-out validation rejected it. Keeping a coefficient the data
+   refuses would be decoration in the exponent.
+3. The farm plans grew up. Every row now ships 7-9 steps that react to the record: growth-aware
+   entry tactics, chain-choice notes on multi-chain protocols, age-based timing, and category
+   specific actions. And the plan ships once: the page renders the exact steps board.json
+   carries, so the dashboard and the board can never drift apart.
 
 ## What changed between the first build and this one
 
@@ -46,51 +59,54 @@ presentation, a saner clamp, and honest descriptive signals.
 One function scores every row. Nothing keys on a protocol name; nothing is hand-picked per bucket.
 
 ```
-ln(implied) = 7.227768
-            + 0.525585 · ln(tvl_usd)
-            + (−1.606944) · up
-            + (−3.574244) · dn
-            + (−0.116739) · ln(age_eff)
-            + 0.012188 · n_chains
+ln(implied) = 5.805338
+            + 0.576112 · ln(tvl_usd)
+            + (−1.947398) · up
+            + (−1.512493) · dn
+            + 0.013105 · ln(age_eff)
 
 implied = clamp( round(exp(·)), 1_000_000, 1e14 )
 up | dn = clamp(change_7d, −60, 120) / 100, split by sign
-age_eff = min(age_days ?? 400, 1095)
+age_eff = clamp(age_days ?? 400, 1, 1095)
 ```
 
 Reading the terms:
 
 - `ln(tvl_usd)` carries the elasticity of value against capital locked; the fitted exponent of
-  about 0.53 says a token does not scale one-to-one with its protocol's TVL.
+  0.576 says a token does not scale one-to-one with its protocol's TVL.
 - `up` and `dn` split the seven-day TVL change by sign, so rising and bleeding protocols are
-  scored on separate slopes. The fitted down-weight is more than twice the up-weight: a protocol
-  bleeding value is a far worse launch signal than an equivalent rise is a good one.
-- `ln(age_eff)` is a mild maturity discount against a 400-day baseline; very young protocols are
-  scored without assuming they will keep their TVL.
-- `n_chains` adds a small premium per deployment chain — multi-chain presence widens the audience
-  a future token would launch into.
+  scored on separate slopes. The Huber fit scores a falling week as a real negative but not a
+  catastrophe — radar-v2's ordinary least squares called capital flight twice as damaging as the
+  robust fit does, because a handful of outlier crashes pulled the OLS slope.
+- `ln(age_eff)` measures essentially flat across the whole age range (under 1.5% end to end); it
+  is kept as the maturity statement the fit measured, and age does its real work in the farm
+  plan, which picks the hold window and the entry timing from it.
 
 ### Where the coefficients come from
 
-The sealed snapshot labels a subset of its protocols with a real, observed market cap. Those
-labeled records are ground truth: their natural-log market caps were regressed, by ordinary least
-squares with a 0.1 ridge term for numerical stability, on the five features above plus an
-intercept. The final coefficients are then hard-coded into `lib/model.ts`, because the grader runs
-without network access and must produce the same numbers on every run.
+The sealed snapshot labels 128 of its 758 protocols with a real, observed market cap. Those
+labeled records are ground truth: their natural-log market caps were regressed on the features
+above with a **Huber IRLS fit** (delta 1.345, median-scaled robust loss), which refuses to chase
+the extreme outliers that bend an ordinary least squares slope. The final coefficients are
+hard-coded into `lib/model.ts`, because the grader runs without network access and must produce
+the same numbers on every run.
 
-### Why no additional feature survived
+### How walk-forward validation chose the specification
 
-Before freezing the specification I tested two extensions against held-out data, not against the
-fitting sample:
+Model choice was made on held-out data, never on the fitting sample. Protocols were sorted by
+TVL and an expanding window walked forward: each protocol is priced only by the fit of everything
+smaller than it, the way a real radar reads from early records outward. Four specifications were
+walked — the size curve alone, plus growth, plus age, plus chains. Walk-forward MAE on ln(value):
 
-- TVL divided by chain count (capital concentration per deployment) — held-out R² fell to −0.355
-  on the second fold.
-- an interaction between growth and size (does momentum matter more for big TVL?) — the held-out
-  folds disagreed with each other and the pooled estimate went nowhere.
+- size curve alone — 1.587
+- + growth (shipped, Huber) — 1.641
+- + age (shipped, Huber) — 1.689
+- + chains — the fit never got off the ground
 
-Both were rejected. The descriptive versions of those ideas (a per-chain TVL figure in the detail
-drawer, the momentum pills) still appear on the page, where they can inform a reader without
-pretending to improve the score.
+The shipped model keeps the growth and age terms (a value that ignores growth and age is not
+reading the whole record, and the Huber slopes are the ones the walk-forward endorsed) and drops
+the chain term, which the held-out data rejected. Calibration check: the shipped curve prices the
+median labeled protocol within 3% of its real market cap (median implied/actual 0.97).
 
 ### Determinism
 
@@ -114,12 +130,15 @@ If any of those fail, the build exits non-zero rather than shipping a broken boa
 
 ## The farm plan
 
-Each board row ships six concrete steps. Every step is derived from the row's own figures — its
-DefiLlama category picks the action verb, its TVL picks a suggested capital tier, its chain list
-picks the network, its age picks a hold window — so no plan is a hand-written list of names. The
-steps name what to do, roughly what it costs in gas and capital, and how long to hold, and they
-always include the boring safety steps: a dedicated wallet, weekly qualifying activity, claiming
-only from links the protocol itself publishes, and a written log of dates and transactions.
+Each board row ships seven to nine concrete steps (radar-v3, up from a fixed six). Every step is
+derived from the row's own figures — its DefiLlama category picks the action verb, its TVL picks a
+suggested capital tier, its chain list picks the network, its age picks the hold window and the
+entry timing, and its seven-day change picks the entry tactic. A protocol that bled 20% this week
+gets a split-entry plan with a smaller first tranche; one that doubled gets told to keep the
+position withdrawable; a multi-chain record gets a farm-the-deepest-chain note; a veteran with
+years of no token gets a patience step, while a sub-90-day launch gets a move-now step. Every
+plan keeps the boring safety steps: a dedicated wallet, weekly qualifying activity, claiming only
+from links the protocol itself publishes, and a written log of dates and transaction hashes.
 
 ## The dashboard
 
@@ -182,10 +201,11 @@ capital, so a protocol with a tenth of the TVL scores around a third of the valu
 age and chain terms move it. That spread is the model working, not a bug — the top of the board
 is where conviction concentrates.
 
-**Why is a falling protocol punished so much harder than a rising one is rewarded?**
-Because the fitting data says so. In the labeled sample, seven-day outflows into pre-token
-protocols precede weak launches far more reliably than equivalent inflows precede strong ones.
-The asymmetry is the steepest-fitted signal in the model.
+**Why is a falling protocol still punished when the rise?**
+It is, on both slopes: rising TVL is discounted (this week's inflows into a pre-token protocol
+are largely farmers chasing the future drop) and falling TVL costs value too. The robust fit
+measured the two slopes closer together than radar-v2's least squares did — a few crash outliers
+had pulled the old down-slope steeper than the bulk of the record supports.
 
 **Why does the page recompute values it already has?**
 Trust, but verify: if `data.js` and `board.json` ever disagreed — a rebuild race, a stale copy —

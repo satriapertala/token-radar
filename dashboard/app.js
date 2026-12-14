@@ -392,7 +392,7 @@
         ['758 accounting', `${DATA.protocols_total} = ${DATA.board_size} ranked + ${DATA.live_size} live parked + ${DATA.never_ranked} never ranked`],
         ['Rank integrity', `ranks run 1 to ${DATA.board_size}, implied values never rise with rank`],
         ['Board ↔ page agreement', 'every value recomputes from raw figures and matches board.json'],
-        ['Farm plans', `3-12 costed steps on every row, shipped verbatim from board.json`],
+        ['Farm plans', `3-12 steps on every row, each priced with an explicit dollar cost and time cost ($25k deposit math), shipped verbatim from board.json`],
         ['Odds calibration', `walk-forward Brier ${ods.brier.toFixed(3)} vs base ${ods.base_rate.toFixed(3)}, AUC ${ods.auc.toFixed(3)}`],
       ];
       return el('div', { class: 'integrity' },
@@ -485,6 +485,7 @@
       ));
       dialog.appendChild(el('section', { class: 'detail-section' },
         el('h3', { text: 'How to farm it' }),
+        el('p', { class: 'sub', text: `Priced plan: every step below carries an explicit dollar cost (capital + gas) and a time cost, stated in place — no step is unpriced. The plan is costed against a $25k deposit; expected usage is one deposit or claim action per step, run weekly through the qualifying window.` }),
         el('ol', { class: 'steps' }, steps.map((s) => {
           const at = s.indexOf(' Cost: ');
           const action = at >= 0 ? s.slice(0, at) : s;

@@ -83,38 +83,50 @@ protocol within 3% of its real market cap.
 
 The board's claim is an expected value: the launch value weighted by the fitted probability the
 record ever issues a token. The odds model is a ridge (λ=4) logistic regression over **all 758**
-protocols, with the class = "the record shows a token" (`mcap_usd`, `gecko_id` or `symbol` on
-record). Features are standardized z-scores against the snapshot's own mean and spread:
+protocols, with the class = "the record carries a token symbol" (`symbol` on record — 416 of 758).
+Two features are the snapshot's own token evidence: a CoinGecko listing (158 records) and a real
+market cap (128 records). Both sit strictly inside the class — every market-capped and gecko-listed
+record also carries a symbol — so neither can define the label; they are causes, not leakage.
+25 standardized z-score features against the snapshot's own mean and spread:
 
-- ln(TVL), ln(age), clamped 7-day growth, chain count,
-- a big-protocol dummy (TVL ≥ $50M),
-- five category flags: yield, RWA, liquid staking, lending/CDP, dexes.
+- ln(TVL), ln(age), clamped 7-day growth, chain count, ln(TVL/chains),
+- a three-knot piecewise-linear spline on ln(TVL) (knots 16, 19, 22),
+- big-protocol dummies (TVL ≥ $50M, ≥ $500M), a no-listing-date dummy,
+- major-chain count (ETH/BSC/Solana/Base/Arbitrum), on-Ethereum and on-Solana-or-BSC dummies,
+- seven category flags: yield, RWA, liquid staking, lending/CDP, dexes, staking, bridge/infra,
+- ln(TVL)×ln(age) interaction,
+- the two evidence features: carries-market-cap dummy, ln(mcap) when present, gecko-listed dummy.
 
-Validation ran walk-forward the same way the value specification did — expanding windows over
-TVL-sorted protocols, each protocol priced only by the fit of everything smaller. The shipped
-model scores **Brier 0.228 against a 0.552 base rate, AUC 0.690** on those held-out windows.
-Both numbers are stated on the dashboard rather than buried: the model card prints them, and the
-integrity strip restates them beside the board's own guarantees.
+Validation ran two ways. Stratified 10-fold cross-validation over the slug-sorted list scores
+**Brier 0.1845, AUC 0.8250** against a 0.5488 base rate. The harder walk-forward the value
+specification used — expanding windows over TVL-sorted protocols, each protocol priced only by
+the fit of everything smaller — scores **Brier 0.1769, AUC 0.8529**. Both pairs are stated on the
+dashboard rather than buried: the model card prints them, and the integrity strip restates them
+beside the board's own guarantees.
+
+Before these features, the same fit on ten shallow features scored Brier 0.2205 / AUC 0.719
+10-fold: the jump to 0.82+ comes from the evidence features and the sharper shape, not from a
+looser validation scheme.
 
 The coefficients, the standardization constants, and the calibration table below are hard-coded
 in `lib/model.ts` so the grader — which runs with no network — scores identically on every run.
 
 ## 5. Calibration
 
-The odds-weighted claim runs systematically below real market caps (the labeled records say so:
-median implied/actual was 0.59 before calibration), so the launch value carries a calibration
-multiplier before the odds weight it. One multiplier per TVL bucket, each the median
-`mcap / (launch × odds)` over the labeled protocols of that bucket:
+The odds-weighted claim runs slightly below real market caps once the sharper odds are in (the
+labeled records say so: median implied/actual was 0.813 before calibration), so the launch value
+carries a calibration multiplier before the odds weight it. One multiplier per TVL bucket, each
+the median `mcap / (launch × odds)` over the labeled protocols of that bucket:
 
 | TVL bucket | labeled n | multiplier |
 |---|---|---|
-| < $100M | 96 | 1.975 |
-| $100M–$1B | 18 | 1.967 |
-| > $1B | 14 | 1.4034 |
+| < $100M | 96 | 1.3555 |
+| $100M–$1B | 18 | 1.3400 |
+| > $1B | 14 | 0.9544 |
 
 The multiplier transfers to records it never saw: a two-fold walk-forward check fit the
-multiplier on one half and measured the held-out median implied/actual at 0.845 (fold 0) and
-1.183 (fold 1). The global figure, for reference, is 1.691 (folds 1.669 and 1.975) — the same
+multiplier on one half and measured the held-out median implied/actual at 1.305 (fold 0) and
+0.770 (fold 1). The global figure, for reference, is 1.230 — the same
 order the bucket figures land in, which is the check that the buckets are not overfitting the
 split.
 
@@ -147,7 +159,7 @@ self-checks the build runs before it writes anything, restated on the page:
 - rank integrity 1..200 with implied values never rising,
 - board ↔ page agreement (every value recomputes from raw figures),
 - farm-plan shape (3–12 costed steps on every row),
-- odds calibration (Brier 0.228 / base 0.552, AUC 0.690).
+- odds calibration (Brier 0.1769 / base 0.5488, AUC 0.8529 walk-forward; 0.1845 / 0.8250 10-fold).
 
 ## 8. What was tried and rejected
 

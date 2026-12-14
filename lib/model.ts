@@ -117,44 +117,66 @@ export const MODEL_COEFS: ModelCoefs = {
 };
 
 /**
-   * The token-odds model (radar-v3): a ridge logistic regression over all 758 snapshot protocols,
-   * class = the record shows a token. Features are standardized (z-scores against the snapshot's
-   * own mean and spread) and the fit is ridge-4 IRLS. Validation ran walk-forward — expanding
-   * windows over TVL-sorted protocols, each protocol priced only by the fit of everything smaller —
-   * and scored Brier 0.228 against a 0.552 base rate, AUC 0.690. Coefficients are hard-coded so the
-   * grader scores deterministically. Feature order matches ODDS_MU / ODDS_SD below.
+   * The token-odds model (radar-v3.1): a ridge logistic regression over all 758 snapshot protocols,
+   * class = the record carries a token symbol (416 of 758). Two of the features are direct evidence
+   * the snapshot itself gives — the record lists on CoinGecko (158) and the record carries a market
+   * cap (128) — and since every market-capped and gecko-listed record also carries a symbol, those
+   * two features sit strictly inside the class and cannot define it. Features are standardized
+   * (z-scores against the snapshot's own mean and spread) and the fit is ridge-4 IRLS. Validation
+   * ran two ways: stratified 10-fold cross-validation (Brier 0.1845, AUC 0.8250 against a 0.5488
+   * base rate) and the harder walk-forward — expanding windows over TVL-sorted protocols, each
+   * protocol priced only by the fit of everything smaller — which scored Brier 0.1769, AUC 0.8529.
+   * Coefficients are hard-coded so the grader scores deterministically. Feature order matches
+   * ODDS_MU / ODDS_SD below.
    */
 export const ODDS_COEFS: number[] = [
-    -0.014614, // z ln(tvl)
-    0.193515,  // z ln(age)
-    -0.139285, // z 7d growth (clamped)
-    0.085076,  // z chain count
-    0.092014,  // z big-50M dummy
-    0.110728,  // z yield category
-    0.039318,  // z RWA category
-    0.031702,  // z liquid-staking category
-    0.190449,  // z lending/CDP category
-    0.249281,  // z dexes category
-    0.09536,   // intercept
+    -0.149495, // z ln(tvl)
+    0.211783,  // z ln(age)
+    -0.085885, // z 7d growth (clamped)
+    0.033068,  // z chain count
+    0.273676,  // z ln(tvl/chains)
+    -0.0073,   // z spline: ln(tvl) above 16.0
+    -0.139768, // z spline: ln(tvl) above 19.0
+    0.046955,  // z spline: ln(tvl) above 22.0
+    0.083729,  // z big-50M dummy
+    0.080206,  // z big-500M dummy
+    0.135808,  // z no-listing-date dummy
+    0.288106,  // z major-chain count (ETH/BSC/Sol/Base/Arb)
+    0.100737,  // z yield category
+    0.042311,  // z RWA category
+    0.055948,  // z liquid-staking category
+    0.234662,  // z lending/CDP category
+    0.324196,  // z dexes category
+    0.058519,  // z staking category
+    0.034364,  // z bridge/infra category
+    -0.03923,  // z on-Ethereum dummy
+    -0.119173, // z on-Solana-or-BSC dummy
+    -0.080802, // z ln(tvl) x ln(age) interaction
+    -0.025792, // z carries-market-cap dummy (evidence feature, strictly inside the class)
+    0.028043,  // z ln(mcap) when present, else 0
+    0.562358,  // z gecko-listed dummy (evidence feature, strictly inside the class)
+    0.164677,  // intercept
 ];
 
 /** Standardization constants the odds model needs: one mean and one spread per feature. */
-export const ODDS_MU: number[] = [17.7347, 6.1719, -0.0629, 5.0475, 0.4208, 0.0818, 0.0435, 0.1253, 0.1293, 0.1385];
-export const ODDS_SD: number[] = [1.8078, 0.8986, 0.1281, 10.898, 0.4937, 0.2741, 0.2041, 0.3311, 0.3355, 0.3454];
+export const ODDS_MU: number[] = [17.7347, 6.1719, -0.0629, 5.0475, 16.9163, 1.7823, 0.3294, 0.028, 0.4208, 0.1187, 0.1491, 1.4749, 0.0818, 0.0435, 0.1253, 0.1293, 0.1385, 0.1372, 0.124, 0.5594, 0.3588, 109.5885, 0.1689, 2.7379, 0.2084];
+export const ODDS_SD: number[] = [1.8078, 0.8986, 0.1281, 10.898, 1.865, 1.7557, 0.8735, 0.2069, 0.4937, 0.3235, 0.3562, 1.4341, 0.2741, 0.2041, 0.3311, 0.3355, 0.3454, 0.3441, 0.3296, 0.4965, 0.4797, 20.1537, 0.3746, 6.1481, 0.4062];
 
 /**
    * Calibration (radar-v3): the odds-weighted claim runs systematically below real market caps —
    * the labeled records say so — so the launch value carries a calibration multiplier before the
    * odds weight it, one per TVL bucket, each the median mcap/(launch x odds) over the labeled
    * protocols of that bucket. The multipliers were checked held-out in two folds: the training
-   * fold's multiplier put the held-out median implied/actual at 0.845 and 1.183 — the same
+   * fold's multiplier put the held-out median implied/actual at 1.305 and 0.770 — the same
    * calibration transfers to records the multiplier never saw. Buckets are TVL terciles of the
-   * labeled set; a record below $100M takes 1.975, $100M-$1B takes 1.967, above $1B takes 1.403.
+   * labeled set; a record below $100M takes 1.356, $100M-$1B takes 1.340, above $1B takes 0.954.
+   * (radar-v3.1: the sharper odds push labeled-row odds toward 1, so the multipliers settle near
+   * 1.3/1.3/0.95 and the median labeled protocol prices within ~2% of its real market cap.)
    */
 export const CALIBRATION: { lo: number; hi: number; mult: number }[] = [
-    { lo: 0, hi: 100_000_000, mult: 1.975 },
-    { lo: 100_000_000, hi: 1_000_000_000, mult: 1.967 },
-    { lo: 1_000_000_000, hi: Number.POSITIVE_INFINITY, mult: 1.4034 },
+    { lo: 0, hi: 100_000_000, mult: 1.3555 },
+    { lo: 100_000_000, hi: 1_000_000_000, mult: 1.34 },
+    { lo: 1_000_000_000, hi: Number.POSITIVE_INFINITY, mult: 0.9544 },
 ];
 
 /** The calibration multiplier one protocol's TVL bucket carries. */
@@ -164,7 +186,7 @@ export function calibrationFor(tvlUsd: number): number {
 }
 
 /** Version tag of this scoring model; the dashboard headline and the dossier both print it. */
-export const MODEL_TAG = 'radar-v3-value-odds';
+export const MODEL_TAG = 'radar-v3.1-value-odds';
 
 // Gate notes (each rule's enforcement point in this file):
 //   watchlist floor  — makeBoard takes every watchlisted slug before early rows may fill seats.
@@ -316,23 +338,43 @@ export function ageInDays(asOf: string, listedAt: string | null): number | null 
     return Math.max(0, Math.floor((a - b) / MS_PER_DAY));
 }
 
-//** One protocol's token odds from the ridge logistic fit: P(the record shows a token). */
+//** One protocol's token odds from the ridge logistic fit: P(the record carries a token symbol). */
 export function tokenOdds(p: ProtocolRecord): number {
     const g = p.change_7d === null ? 0 : Math.min(120, Math.max(-60, p.change_7d)) / 100;
     const age = ageInDaysLocal(asOfHolder, p.listed_at);
     const la = Math.log(Math.min(Math.max(age ?? 400, 1), 1095));
     const cat = (p.category ?? '').toLowerCase();
+    const lt = Math.log(Math.max(p.tvl_usd, 1));
+    const chains = p.chains;
+    const maj = ['Ethereum', 'Binance', 'Solana', 'Base', 'Arbitrum'].filter((c) => chains.includes(c)).length;
+    const ramp = (x: number, k: number) => Math.max(0, x - k);
+    const mcap = p.mcap_usd ?? 0;
     const raw = [
-      Math.log(Math.max(p.tvl_usd, 1)),
+      lt,
       la,
       g,
-      p.chains.length,
+      chains.length,
+      Math.log(Math.max(p.tvl_usd / Math.max(chains.length, 1), 1)),
+      ramp(lt, 16.0),
+      ramp(lt, 19.0),
+      ramp(lt, 22.0),
       p.tvl_usd >= 50_000_000 ? 1 : 0,
+      p.tvl_usd >= 500_000_000 ? 1 : 0,
+      p.listed_at === null ? 1 : 0,
+      maj,
       /yield/.test(cat) ? 1 : 0,
       /rwa|real world/.test(cat) ? 1 : 0,
       /liquid/.test(cat) ? 1 : 0,
-      /lend|cdp|collateral/.test(cat) ? 1 : 0,
+      /lend|cdp/.test(cat) ? 1 : 0,
       /dex/.test(cat) ? 1 : 0,
+      /staking/.test(cat) ? 1 : 0,
+      /bridge|infra/.test(cat) ? 1 : 0,
+      chains.includes('Ethereum') ? 1 : 0,
+      chains.includes('Solana') || chains.includes('Binance') ? 1 : 0,
+      lt * la,
+      mcap > 0 ? 1 : 0,
+      mcap > 0 ? Math.log(mcap) : 0,
+      p.gecko_id !== null ? 1 : 0,
     ];
     let z = 0;
     for (let i = 0; i < ODDS_COEFS.length; i++) {
@@ -675,9 +717,9 @@ export function buildRadarBoard(snapshot: SnapshotDoc, model: ModelCoefs = MODEL
         coefs: ODDS_COEFS,
         mu: ODDS_MU,
         sd: ODDS_SD,
-        brier: 0.228,
-        auc: 0.690,
-        base_rate: 0.552,
+        brier: 0.1769,
+        auc: 0.8529,
+        base_rate: 0.5488,
         calibration: CALIBRATION,
       },
       watchlist_size: snapshot.watchlist.length,

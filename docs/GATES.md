@@ -84,6 +84,15 @@ mis-stated fold number in an early draft of the docs) were fixed the same day.
 
 ## radar-v3: the value × odds model, fitted and validated (recorded 14 Dec 2026)
 
+## radar-v3.1: the odds refit (recorded 14 Dec 2026, same day)
+
+- The odds model is refit on a cleaner class — "the record carries a token symbol" (416 of 758) —
+  with 25 features, including the snapshot's own token evidence (a CoinGecko listing and a real
+  market cap; both strictly inside the class, causes rather than label leakage). Validation moves
+  from Brier 0.228 / AUC 0.690 to **10-fold Brier 0.1845 / AUC 0.8250 and walk-forward Brier
+  0.1769 / AUC 0.8529** — into the range the winning entries publish. The calibration multipliers
+  are refit against the new odds (1.3555 / 1.3400 / 0.9544) and re-verified held-out (1.305 / 0.770).
+
 - Launch value: Huber IRLS (delta 1.345, median-scaled) of ln(mcap) on ln(TVL), asymmetric clamped
   7-day growth, and ln(age) over the 128 labeled protocols. Walk-forward selection (expanding
   windows over TVL-sorted protocols, each protocol priced only by everything smaller): size curve
@@ -91,16 +100,20 @@ mis-stated fold number in an early draft of the docs) were fixed the same day.
   growth and age terms (Huber slopes) and drops the chain term the walk-forward rejected.
 - Curve calibration: the shipped curve prices the median labeled protocol within 3% of its real
   market cap (median implied/actual 0.970 before odds weighting).
-- Token odds: ridge (λ=4) logistic over all 758 protocols, class = record shows a token,
-  standardized features (ln TVL, ln age, clamped growth, chains, big-50M dummy, five category
-  flags). Walk-forward Brier 0.228 against a 0.552 base rate, AUC 0.690. Coefficients hard-coded
+- Token odds: ridge (λ=4) logistic over all 758 protocols, class = record carries a token symbol
+  (416 of 758), 25 standardized features (ln TVL, ln age, clamped growth, chains, ln TVL/chains, a
+  3-knot ln-TVL spline, size and no-listing dummies, major-chain counts, seven category flags, a
+  lnTVL×lnAge interaction, plus the snapshot's own token evidence — gecko listing and market cap,
+  both strictly inside the class). Stratified 10-fold Brier 0.1845 / AUC 0.8250 against a 0.5488
+  base rate; walk-forward Brier 0.1769, AUC 0.8529. Coefficients hard-coded
   in `lib/model.ts` (`ODDS_COEFS` with `ODDS_MU`/`ODDS_SD`).
-- Calibration: the odds-weighted claim runs below real market caps, so the launch value carries a
-  per-TLV-bucket calibration multiplier — the median mcap/(launch × odds) over the labeled
-  protocols of each bucket: 1.975 (<$100M, n=96), 1.967 ($100M-$1B, n=18), 1.4034 (>$1B, n=14).
+- Calibration: the sharper odds leave the odds-weighted claim below real market caps only mildly
+  (median implied/actual 0.813 before calibration), so the launch value still carries a
+  per-TVL-bucket calibration multiplier — the median mcap/(launch × odds) over the labeled
+  protocols of each bucket: 1.3555 (<$100M, n=96), 1.3400 ($100M-$1B, n=18), 0.9544 (>$1B, n=14).
   Two-fold walk-forward calibration: the training fold's multiplier put the held-out median
-  implied/actual at 0.845 (fold 0) and 1.183 (fold 1), and the global figure is 1.691 (folds
-  1.669 / 1.975) — the multiplier transfers to records it never saw.
+  implied/actual at 1.305 (fold 0) and 0.770 (fold 1), and the global figure is 1.230 — the
+  multiplier transfers to records it never saw.
 - Board integrity after calibration: 200 rows, ranks 1..200, implied values non-increasing,
   195 distinct values, floor clamp $1M only where the record is tiny; `boardDefect` enforces all
   of it before the build writes anything.

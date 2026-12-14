@@ -109,3 +109,35 @@ odds-weighted values (rank 2's distinctive artefact), a leave-one-out curve fit 
 walk-forward, and survival-framed odds (a 12-month horizon rather than ever). Each is a day of
 work, not a redesign; the value x odds core, the 758 accounting and the priced plans are the
 parts the field's strongest entries share, and they are already in place.
+
+## Reading the odds column honestly
+
+The odds column is the most easily over-read number on the board, and three cautions belong in
+the record next to it. First, it is a statement about the record, not about the market: it says
+how likely a record shaped like this one is to carry a token, fitted on one snapshot's 758 rows,
+and it inherits every bias the snapshot's coverage has. Second, it is calibrated on a 55% base
+rate — most records in this snapshot do carry a symbol — so an odds of 60% is a weak signal, not
+a coin-flip promise; the discriminating power lives in the ranking (AUC), not in any single
+number. Third, the two evidence features mean the fit is near-deterministic at the extremes: a
+record with a market cap and a CoinGecko listing will always price near 1, and the informative
+range is the unlabeled middle where the fit actually discriminates.
+
+## Why the odds enter the ranking at all
+
+A skeptic could ask why the board multiplies by odds instead of ranking on launch value alone.
+The answer is the population the board serves: 200 pre-token rows whose launch values span a
+narrow range once the size curve is fit, so the ranking's real information is in whether a token
+comes at all. The AUC jump from 0.72 to 0.85 on the same records means the odds column now
+carries that information with measurable accuracy instead of as decoration, and the walk-forward
+regime — where each protocol is priced by nothing newer or bigger than itself — is the same
+discipline the value half was held to from radar-v2 onward.
+
+## How the two halves were kept independent
+
+The launch curve is fit only on the 128 labeled protocols; the odds model is fit on all 758. The
+calibration multipliers are derived from labeled records only, and the transfer check splits the
+labeled set by TVL, not by slug, so no protocol can appear in both sides of a fold. Nothing in
+the odds features reads the launch value and nothing in the curve reads the odds: the halves meet
+only at the product, which is what makes the per-bucket calibration a correction of the product
+rather than a hidden coupling between the fits.
+

@@ -556,3 +556,15 @@ tbody tr[data-selected="true"] {
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
+
+/* radar-v3: integrity strip + farm verdict chips */
+.integrity { margin: 12px 0 4px; }
+.integrity h3 { margin: 0 0 6px; font-size: 14px; }
+.integrity .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.integrity .checks li { font-size: 13px; padding: 4px 8px; border-left: 3px solid var(--ok, #0f7a5a); background: rgba(15,122,90,.06); border-radius: 4px; }
+.integrity .checks li::before { content: "✓"; color: var(--ok, #0f7a5a); font-weight: 700; margin-right: 6px; }
+.verdict { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: 8px; border: 1px solid transparent; }
+.verdict-go { background: rgba(15,122,90,.1); border-color: rgba(15,122,90,.35); }
+.verdict-mid { background: rgba(176,124,0,.12); border-color: rgba(176,124,0,.35); }
+.verdict-low { background: rgba(120,120,120,.12); border-color: rgba(120,120,120,.35); }
+.verdict b { margin-right: 8px; }

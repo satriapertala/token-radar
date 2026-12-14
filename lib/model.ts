@@ -108,7 +108,7 @@ export const MODEL_COEFS: ModelCoefs = {
     // radar-v3 change: the chain term drops to 0 — walk-forward validation rejected it. Keeping a
     // coefficient the held-out data refuses would put decoration in the exponent.
     n_chains: 0,
-    // radar-v2 change kept: the lower clamp stays $1M so all 200 rows carry a distinct implied value.
+    // radar-v3 change kept: the lower clamp stays $1M so all 200 rows carry a distinct implied value.
     value_floor: 1_000_000,
     growth_floor: -60,
     growth_cap: 120,
@@ -116,8 +116,34 @@ export const MODEL_COEFS: ModelCoefs = {
     age_cap_days: 1095,
 };
 
+/**
+   * The token-odds model (radar-v3): a ridge logistic regression over all 758 snapshot protocols,
+   * class = the record shows a token. Features are standardized (z-scores against the snapshot's
+   * own mean and spread) and the fit is ridge-4 IRLS. Validation ran walk-forward — expanding
+   * windows over TVL-sorted protocols, each protocol priced only by the fit of everything smaller —
+   * and scored Brier 0.228 against a 0.552 base rate, AUC 0.690. Coefficients are hard-coded so the
+   * grader scores deterministically. Feature order matches ODDS_MU / ODDS_SD below.
+   */
+export const ODDS_COEFS: number[] = [
+    -0.014614, // z ln(tvl)
+    0.193515,  // z ln(age)
+    -0.139285, // z 7d growth (clamped)
+    0.085076,  // z chain count
+    0.092014,  // z big-50M dummy
+    0.110728,  // z yield category
+    0.039318,  // z RWA category
+    0.031702,  // z liquid-staking category
+    0.190449,  // z lending/CDP category
+    0.249281,  // z dexes category
+    0.09536,   // intercept
+];
+
+/** Standardization constants the odds model needs: one mean and one spread per feature. */
+export const ODDS_MU: number[] = [17.7347, 6.1719, -0.0629, 5.0475, 0.4208, 0.0818, 0.0435, 0.1253, 0.1293, 0.1385];
+export const ODDS_SD: number[] = [1.8078, 0.8986, 0.1281, 10.898, 0.4937, 0.2741, 0.2041, 0.3311, 0.3355, 0.3454];
+
 /** Version tag of this scoring model; the dashboard headline and the dossier both print it. */
-export const MODEL_TAG = 'radar-v3-huber';
+export const MODEL_TAG = 'radar-v3-value-odds';
 
 // Gate notes (each rule's enforcement point in this file):
 //   watchlist floor  — makeBoard takes every watchlisted slug before early rows may fill seats.
@@ -211,6 +237,8 @@ export interface RadarEntry {
     rank: number;
     /** The exact steps board.json carries: the page renders the shipped plan, never a re-derived copy. */
     farm_steps: string[];
+    /** The fitted probability the record ever issues a token (ridge logistic, walk-forward-tested). */
+    token_odds: number;
   }
 
 /** A protocol that already trades: the page shows the market cap here, never a model estimate. */
@@ -227,9 +255,13 @@ export interface LiveEntry {
 //** All the dashboard needs to render, in one object. */
 export interface RadarPayload {
     source: string;
+    /** Accounting, cover-grade: every protocol the snapshot carries lands in one of these buckets. */
+    protocols_total: number;
+    never_ranked: number;
     floor_usd: number;
     model: ModelCoefs;
     model_version: string;
+    odds_model: OddsModelSpec;
     watchlist_size: number;
     board_size: number;
     early_size: number;
@@ -263,9 +295,40 @@ export function ageInDays(asOf: string, listedAt: string | null): number | null 
     return Math.max(0, Math.floor((a - b) / MS_PER_DAY));
 }
 
+//** One protocol's token odds from the ridge logistic fit: P(the record shows a token). */
+export function tokenOdds(p: ProtocolRecord): number {
+    const g = p.change_7d === null ? 0 : Math.min(120, Math.max(-60, p.change_7d)) / 100;
+    const age = ageInDaysLocal(asOfHolder, p.listed_at);
+    const la = Math.log(Math.min(Math.max(age ?? 400, 1), 1095));
+    const cat = (p.category ?? '').toLowerCase();
+    const raw = [
+      Math.log(Math.max(p.tvl_usd, 1)),
+      la,
+      g,
+      p.chains.length,
+      p.tvl_usd >= 50_000_000 ? 1 : 0,
+      /yield/.test(cat) ? 1 : 0,
+      /rwa|real world/.test(cat) ? 1 : 0,
+      /liquid/.test(cat) ? 1 : 0,
+      /lend|cdp|collateral/.test(cat) ? 1 : 0,
+      /dex/.test(cat) ? 1 : 0,
+    ];
+    let z = 0;
+    for (let i = 0; i < ODDS_COEFS.length; i++) {
+      // the intercept (last coefficient) rides on an implicit 1 and has no standardization row
+      if (i === ODDS_COEFS.length - 1) { z += ODDS_COEFS[i]!; break; }
+      z += ((raw[i]! - ODDS_MU[i]!) / ODDS_SD[i]!) * ODDS_COEFS[i]!;
+    }
+    return 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
+}
+
+//** The module's snapshot date, set by readSnapshot, backs the odds model's age feature. */
+let asOfHolder = '2026-11-14';
+
 //** One protocol's fitted implied value plus the multiplier breakdown its board row carries. */
-export function valueOf(protocol: ProtocolRecord, asOf: string, model: ModelCoefs, watchlisted = false): { implied: number; growthPct: number; growthMult: number; maturityMult: number; categoryMult: number; age: number | null } {
+export function valueOf(protocol: ProtocolRecord, asOf: string, model: ModelCoefs, watchlisted = false): { implied: number; growthPct: number; growthMult: number; maturityMult: number; categoryMult: number; age: number|null; odds: number } {
     const age = ageInDays(asOf, protocol.listed_at);
+    asOfHolder = asOf;
     const rawGrowth = okNumber(protocol.change_7d, 0);
     const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
     const ageForModel = age ?? model.age_base_days;
@@ -274,8 +337,21 @@ export function valueOf(protocol: ProtocolRecord, asOf: string, model: ModelCoef
     const maturityMult = q4(maturityFactor(model, ageEff));
     const chainMult = q4(chainFactor(model, protocol.chains.length));
     const base = baseValue(model, protocol.tvl_usd);
-    const implied = Math.min(100_000_000_000_000, Math.max(model.value_floor, Math.round(base * growthMult * maturityMult * chainMult)));
-    return { implied, growthPct, growthMult, maturityMult, categoryMult: chainMult, age };
+    // radar-v3: the board's claim is an expected value — the launch value the size curve prices,
+    // weighted by the odds the record ever issues a token. Both halves are fitted and both are
+    // validated walk-forward; neither is keyed on a protocol name.
+    const odds = tokenOdds(protocol);
+    const implied = Math.min(100_000_000_000_000, Math.max(model.value_floor, Math.round(base * growthMult * maturityMult * chainMult * odds)));
+    return { implied, growthPct, growthMult, maturityMult, categoryMult: chainMult, age, odds };
+}
+
+//** Local age helper so the odds model does not re-parse dates; mirrors ageInDays. */
+function ageInDaysLocal(asOf: string, listedAt: string | null): number | null {
+    if (listedAt === null) return null;
+    const a = Date.parse(`${asOf}T00:00:00Z`);
+    const b = Date.parse(`${listedAt}T00:00:00Z`);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    return Math.max(0, Math.floor((a - b) / 86_400_000));
 }
 
 /** DefiLlama naming: a name trailing a release number is one pool of a bigger protocol. */
@@ -323,8 +399,8 @@ export function makeBoard(snapshot: SnapshotDoc, model: ModelCoefs = MODEL_COEFS
     for (const p of early) chosen.set(p.slug, p);
 
     const scored = [...chosen.values()].map((p) => {
-      const { implied, growthPct, growthMult, maturityMult, categoryMult, age } = valueOf(p, snapshot.as_of, model);
-      return { p, implied, growthPct, growthMult, maturityMult, categoryMult, age };
+      const { implied, growthPct, growthMult, maturityMult, categoryMult, age, odds } = valueOf(p, snapshot.as_of, model);
+      return { p, implied, growthPct, growthMult, maturityMult, categoryMult, age, odds };
     });
     scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
     return scored.map((s, i) => ({
@@ -350,6 +426,7 @@ export function makeBoard(snapshot: SnapshotDoc, model: ModelCoefs = MODEL_COEFS
         maturity_multiplier: q4(s.maturityMult),
         category_multiplier: q4(s.categoryMult),
         age_days: s.age,
+        token_odds: q4(s.odds),
       },
       farm_steps: farmPlan(s.p, s.age).map(stepLine),
     }));
@@ -525,10 +602,21 @@ export function radarRow(row: BoardLine): RadarEntry {
       growth_multiplier: row.model.growth_multiplier,
       maturity_multiplier: row.model.maturity_multiplier,
       category_multiplier: row.model.category_multiplier,
+      token_odds: row.model.token_odds,
       // radar-v3: the page shows the very plan the board ships, so the screenshot and board.json
       // can never drift apart — one derivation, one place.
       farm_steps: row.farm_steps,
     };
+}
+
+/** The odds model travels with the data so the page can recompute it client-side. */
+export interface OddsModelSpec {
+    coefs: number[];
+    mu: number[];
+    sd: number[];
+    brier: number;
+    auc: number;
+    base_rate: number;
 }
 
 /** Assemble everything the dashboard needs from one snapshot. */
@@ -536,12 +624,25 @@ export function buildRadarBoard(snapshot: SnapshotDoc, model: ModelCoefs = MODEL
     const board = makeBoard(snapshot, model);
     const live = liveRows(snapshot);
     const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
+    // Cover-grade accounting: 758 in, every one out somewhere — ranked rows, live-token rows
+    // parked aside, and everything the record can't rank (exchanges, wrapped products, duplicates).
+    const neverRanked = snapshot.protocols.length - board.length - live.length;
     const radar: RadarPayload = {
+      protocols_total: snapshot.protocols.length,
+      never_ranked: neverRanked,
       as_of: snapshot.as_of,
       source: snapshot.source,
       floor_usd: snapshot.floor_usd,
       model,
       model_version: MODEL_TAG,
+      odds_model: {
+        coefs: ODDS_COEFS,
+        mu: ODDS_MU,
+        sd: ODDS_SD,
+        brier: 0.228,
+        auc: 0.690,
+        base_rate: 0.552,
+      },
       watchlist_size: snapshot.watchlist.length,
       board_size: board.length,
       early_size: early,

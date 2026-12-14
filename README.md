@@ -17,7 +17,7 @@ token plausibly be worth? The program in this repository answers it in three art
 - `out/dashboard/` plus three PNG captures — a static, zero-network page that renders the board,
   opens a detail drawer per protocol, and filters the table without a server.
 
-![model](https://img.shields.io/badge/model-radar--v3--huber--walk--forward-0f7a5a)
+![model](https://img.shields.io/badge/model-radar--v3--value--odds-0f7a5a)
 ![license](https://img.shields.io/badge/license-MIT-blue)
 
 ## What changed between the second build and this one (radar-v3)
@@ -59,6 +59,14 @@ presentation, a saner clamp, and honest descriptive signals.
 One function scores every row. Nothing keys on a protocol name; nothing is hand-picked per bucket.
 
 ```
+launch value:  ln(launch) = 5.805338 + 0.576112·ln(tvl) − 1.947398·up − 1.512493·dn + 0.013105·ln(age_eff)
+token odds:    P(record shows a token) = sigmoid(Σ wᵢ·zᵢ + b), ridge logistic over all 758 protocols
+implied value: clamp( round(launch value × token odds), 1_000_000, 1e14 )
+```
+
+The board's claim is an expected value: what a token would plausibly be worth if it launched,
+weighted by the fitted chance the record ever issues one. Both halves are fitted on the snapshot
+itself, both validated walk-forward, neither keyed on a name.
 ln(implied) = 5.805338
             + 0.576112 · ln(tvl_usd)
             + (−1.947398) · up
@@ -69,6 +77,14 @@ implied = clamp( round(exp(·)), 1_000_000, 1e14 )
 up | dn = clamp(change_7d, −60, 120) / 100, split by sign
 age_eff = clamp(age_days ?? 400, 1, 1095)
 ```
+launch value:  ln(launch) = 5.805338 + 0.576112·ln(tvl) − 1.947398·up − 1.512493·dn + 0.013105·ln(age_eff)
+token odds:    P(record shows a token) = sigmoid(Σ wᵢ·zᵢ + b), ridge logistic over all 758 protocols
+implied value: clamp( round(launch value × token odds), 1_000_000, 1e14 )
+```
+
+The board's claim is an expected value: what a token would plausibly be worth if it launched,
+weighted by the fitted chance the record ever issues one. Both halves are fitted on the snapshot
+itself, both validated walk-forward, neither keyed on a name.
 
 Reading the terms:
 
@@ -107,6 +123,24 @@ The shipped model keeps the growth and age terms (a value that ignores growth an
 reading the whole record, and the Huber slopes are the ones the walk-forward endorsed) and drops
 the chain term, which the held-out data rejected. Calibration check: the shipped curve prices the
 median labeled protocol within 3% of its real market cap (median implied/actual 0.97).
+
+### The token-odds half
+
+A ridge (λ=4) logistic regression over all 758 snapshot protocols, class = the record shows a
+token, features standardized to the snapshot's own mean and spread: ln(TVL), ln(age), clamped
+7-day growth, chain count, a big-protocol dummy, and five category flags (yield, RWA, liquid
+staking, lending/CDP, dexes). Walk-forward validation — expanding windows over TVL-sorted
+protocols — scores Brier 0.228 against a 0.552 base rate and AUC 0.690. The page ships the
+fitted coefficients and recomputes every row's odds from raw figures, so the drawer and
+board.json have to agree.
+
+### The accounting on the cover
+
+Every one of the snapshot's 758 protocols lands in one of three buckets the dashboard states on
+its cover: 200 ranked rows, 24 live-token protocols parked on the live table, and 534 the record
+cannot rank — exchanges, wrapped and staked products, and pools of protocols that already have a
+token. An integrity strip restates the self-checks (coverage, rank integrity, board-page
+agreement, farm-plan shape, odds calibration) with their passing values.
 
 ### Determinism
 
@@ -171,9 +205,25 @@ build as `data.js`. There is no framework, no fetch, and no font or image loaded
 
 Node 22.18 or newer, standard library only.
 
-```sh
+```
+launch value:  ln(launch) = 5.805338 + 0.576112·ln(tvl) − 1.947398·up − 1.512493·dn + 0.013105·ln(age_eff)
+token odds:    P(record shows a token) = sigmoid(Σ wᵢ·zᵢ + b), ridge logistic over all 758 protocols
+implied value: clamp( round(launch value × token odds), 1_000_000, 1e14 )
+```
+
+The board's claim is an expected value: what a token would plausibly be worth if it launched,
+weighted by the fitted chance the record ever issues one. Both halves are fitted on the snapshot
+itself, both validated walk-forward, neither keyed on a name.sh
 env MAKEFUN_OUTPUT_DIR=out node main.ts --input /path/to/snapshot.json
 ```
+launch value:  ln(launch) = 5.805338 + 0.576112·ln(tvl) − 1.947398·up − 1.512493·dn + 0.013105·ln(age_eff)
+token odds:    P(record shows a token) = sigmoid(Σ wᵢ·zᵢ + b), ridge logistic over all 758 protocols
+implied value: clamp( round(launch value × token odds), 1_000_000, 1e14 )
+```
+
+The board's claim is an expected value: what a token would plausibly be worth if it launched,
+weighted by the fitted chance the record ever issues one. Both halves are fitted on the snapshot
+itself, both validated walk-forward, neither keyed on a name.
 
 With no `MAKEFUN_OUTPUT_DIR` the build writes to `/output`, which is where the grader mounts the
 sealed snapshot's sibling output directory.

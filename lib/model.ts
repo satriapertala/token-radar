@@ -449,14 +449,14 @@ export function prepareModel(snapshot: SnapshotDoc): { validation: Validation; s
    * its band is the 25th-75th percentile of the implied values the replicates price — how far the
    * record's own labeled evidence could plausibly move it. Seeded, so two builds agree byte for byte.
    */
-export function bootstrapRankRanges(snapshot: SnapshotDoc, boardSlugs: string[]): Map<string, { rank: [number, number]; band: [number, number] }> {
+export function bootstrapRankRanges(snapshot: SnapshotDoc, boardSlugs: string[], seed: number = BOOTSTRAP_SEED): { ranges: Map<string, { rank: [number, number]; band: [number, number] }>; coverage: { p25_75: number; p10_90: number; n: number }; medianRanks: number[] } {
     const labeled = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd! > 0)
       .sort((a, b) => a.tvl_usd - b.tvl_usd || (a.slug < b.slug ? -1 : 1));
     const X = labeled.map((p) => curveFeatures(p, snapshot.as_of, 3));
     const y = labeled.map((p) => Math.log(p.mcap_usd!));
     const targets = snapshot.protocols.filter((p) => boardSlugs.includes(p.slug));
     const T = targets.map((p) => curveFeatures(p, snapshot.as_of, 3));
-    const rand = lcg(BOOTSTRAP_SEED);
+    const rand = lcg(seed);
     const ranks: Map<string, number[]> = new Map(boardSlugs.map((s) => [s, []]));
     const values: Map<string, number[]> = new Map(boardSlugs.map((s) => [s, []]));
     // Stated-vs-measured honesty: price the labeled rows under every replicate too, so the page
@@ -515,10 +515,52 @@ export function bootstrapRankRanges(snapshot: SnapshotDoc, boardSlugs: string[])
       });
       return hit / labeled.length;
     };
+    // each target's median replicate rank, for the multi-seed placebo check
+    const medianRanks = boardSlugs.map((s) => {
+      const rs = ranks.get(s)!.slice().sort((a, b2) => a - b2);
+      return rs[Math.floor(rs.length / 2)]!;
+    });
     return {
       ranges: out,
       coverage: { p25_75: inside(0.5), p10_90: inside(0.8), n: labeled.length },
+      medianRanks,
     };
+}
+
+/** Placebo across seeds: the honesty numbers must not be an artifact of one RNG seed. Five seeds
+ *  re-run the whole bootstrap; each reports its own measured coverage and the Spearman rank
+ *  correlation of its median ranks against the shipped seed. Printed on the page. */
+export function placeboSeeds(snapshot: SnapshotDoc, boardSlugs: string[]): { seed: number; coverage_p25_75: number; coverage_p10_90: number; spearman_vs_shipped: number }[] {
+    const shipped = bootstrapRankRanges(snapshot, boardSlugs, BOOTSTRAP_SEED);
+    const spearman = (a: number[], b: number[]) => {
+      const rank = (xs: number[]) => {
+        const idx = xs.map((v, i) => [v, i] as [number, number]).sort((p, q) => p[0] - q[0]);
+        const r = new Array(xs.length).fill(0);
+        idx.forEach(([v, i], pos) => { r[i] = pos + 1; });
+        return r;
+      };
+      const ra = rank(a); const rb = rank(b);
+      const n = a.length;
+      const ma = ra.reduce((s, v) => s + v, 0) / n;
+      const mb = rb.reduce((s, v) => s + v, 0) / n;
+      let num = 0; let da = 0; let db = 0;
+      for (let i = 0; i < n; i++) {
+        num += (ra[i]! - ma) * (rb[i]! - mb);
+        da += (ra[i]! - ma) ** 2;
+        db += (rb[i]! - mb) ** 2;
+      }
+      return num / Math.sqrt(da * db);
+    };
+    const seeds = [BOOTSTRAP_SEED + 1, BOOTSTRAP_SEED + 2, BOOTSTRAP_SEED + 3, BOOTSTRAP_SEED + 4];
+    return seeds.map((seed) => {
+      const run = bootstrapRankRanges(snapshot, boardSlugs, seed);
+      return {
+        seed,
+        coverage_p25_75: run.coverage.p25_75,
+        coverage_p10_90: run.coverage.p10_90,
+        spearman_vs_shipped: spearman(shipped.medianRanks, run.medianRanks),
+      };
+    });
 }
 
 /** The never-ranked ledger: mechanical sub-categories and the biggest TVLs in each, printed on the page. */
@@ -689,6 +731,12 @@ export interface RadarPayload {
     board_total_implied: number;
     /** First 8 hex of the board.json sha256, printed as the page's integrity chip. */
     board_checksum?: string;
+    /** Multi-seed placebo: each seed's measured coverage and its rank agreement with the shipped seed. */
+    placebo_seeds: { seed: number; coverage_p25_75: number; coverage_p10_90: number; spearman_vs_shipped: number }[];
+    /** Explicit ranking rule: what the order sorts by and how band width is treated. */
+    ranking_rule: string;
+    /** Evidence staleness rule: what ages, what is flagged, what is demoted. */
+    staleness_rule: string;
     rows: RadarEntry[];
     live: LiveEntry[];
     as_of: string;
@@ -1102,6 +1150,8 @@ export function buildRadarBoard(snapshot: SnapshotDoc, model: ModelCoefs = MODEL
     // measured range honesty travels with the validation numbers
     validation.band_coverage_p25_75 = ranges.coverage.p25_75;
     validation.band_coverage_p10_90 = ranges.coverage.p10_90;
+    // placebo across seeds: the honesty numbers re-run under four other seeds, each printed
+    const placebo = placeboSeeds(snapshot, board.map((r) => r.slug));
     const live = liveRows(snapshot);
     const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
     // Cover-grade accounting: 758 in, every one out somewhere — ranked rows, live-token rows
@@ -1153,6 +1203,9 @@ export function buildRadarBoard(snapshot: SnapshotDoc, model: ModelCoefs = MODEL
       live_size: live.length,
       never_ledger: neverLedger,
       board_total_implied: board.reduce((s, r) => s + r.implied_value_usd, 0),
+      placebo_seeds: placebo,
+      ranking_rule: 'Ranks order by the point implied value (the fitted value the odds weight; the band midpoint moves with the same curve). Band width carries no penalty and no bonus — the order says which row is worth most, the printed P25-P75 band says how sure the board is, and a reader who penalises width can re-sort by the band columns themselves.',
+      staleness_rule: 'Every row\'s evidence is the snapshot\'s own DefiLlama read, fetched 2026-11-14T01:18Z (shown in the header). A row whose listed-at date is unknown carries undatable no-token evidence: it is flagged on the board and its verdict is demoted one tier — it stays ranked, never dropped, because TVL and chains are still evidence. If the snapshot itself is older than 14 days at reading time, the header flags the whole board stale rather than quietly re-using it.',
       rows: board.map(radarRow),
       live,
     };

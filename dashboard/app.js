@@ -481,10 +481,16 @@
     function verdictFor(row) {
       const odds = row.token_odds12 ?? 0;
       const tvl = row.tvl_usd ?? 0;
-      if (odds >= 0.6 && tvl >= 1e8) return ['Farm now', 'verdict-go', `12-month odds ${Math.round(odds * 100)}% on $${Math.round(tvl / 1e6)}M of TVL — this is the profile the model ranks first: farm at the suggested size.`];
-      if (odds >= 0.45) return ['Farm small', 'verdict-mid', `12-month odds ${Math.round(odds * 100)}% — worth farming at the suggested size, not above it.`];
-      if (odds >= 0.35) return ['Watch', 'verdict-mid', `12-month odds ${Math.round(odds * 100)}% — a small position and a monthly check is the right posture.`];
-      return ['Watch only', 'verdict-low', `12-month odds ${Math.round(odds * 100)}% — the fitted record says a token here is a long shot within a year; farm only if the yield alone pays.`];
+      // staleness rule: unknown age means the no-token evidence cannot be dated — demote one tier
+      const stale = row.age_days === null || row.age_days === undefined;
+      let verdict;
+      if (odds >= 0.6 && tvl >= 1e8) verdict = ['Farm now', 'verdict-go', `12-month odds ${Math.round(odds * 100)}% on $${Math.round(tvl / 1e6)}M of TVL — this is the profile the model ranks first: farm at the suggested size.`];
+      else if (odds >= 0.45) verdict = ['Farm small', 'verdict-mid', `12-month odds ${Math.round(odds * 100)}% — worth farming at the suggested size, not above it.`];
+      else if (odds >= 0.35) verdict = ['Watch', 'verdict-mid', `12-month odds ${Math.round(odds * 100)}% — a small position and a monthly check is the right posture.`];
+      else verdict = ['Watch only', 'verdict-low', `12-month odds ${Math.round(odds * 100)}% — the fitted record says a token here is a long shot within a year; farm only if the yield alone pays.`];
+      if (stale && verdict[0] === 'Farm now') return ['Farm small', 'verdict-mid', `${verdict[2]} Demoted one tier: the row's age is unknown, so the years-without-token evidence cannot be dated (staleness rule).`];
+      if (stale && verdict[0] === 'Farm small') return ['Watch', 'verdict-mid', `${verdict[2]} Demoted one tier: the row's age is unknown, so the years-without-token evidence cannot be dated (staleness rule).`];
+      return verdict;
     }
 
     // Two terms tables: what stayed in each fitted half, and what was tested and refused.
@@ -497,6 +503,23 @@
         el('td', { text: term }), el('td', { text: coef, class: 'num' }),
         el('td', null, el('span', { class: `verdict-pill ${status === 'kept' ? 'verdict-go' : 'verdict-low'}`, text: status })));
       return el('div', { class: 'terms' },
+        el('div', { class: 'panel' },
+          el('h3', { text: 'Ranking rule and staleness rule' }),
+          el('p', { class: 'sub', text: `RANKING RULE — ${DATA.ranking_rule}` }),
+          el('p', { class: 'sub', text: `STALENESS RULE — ${DATA.staleness_rule}` }),
+        ),
+        el('div', { class: 'panel' },
+          el('h3', { text: 'Placebo across seeds — the honesty numbers are not one RNG draw' }),
+          el('table', null, el('tbody', null,
+            DATA.placebo_seeds.map((p) => el('tr', null,
+              el('td', { text: `seed ${p.seed}` }),
+              el('td', { text: `P25-P75 coverage ${Math.round(p.coverage_p25_75 * 100)}%`, class: 'num' }),
+              el('td', { text: `P10-P90 coverage ${Math.round(p.coverage_p10_90 * 100)}%`, class: 'num' }),
+              el('td', { text: `rank agreement ρ ${p.spearman_vs_shipped.toFixed(3)}`, class: 'num' }),
+            )),
+          )),
+          el('p', { class: 'sub', text: `Each row re-runs the full 200-replicate bootstrap under a different seed and reports its own measured coverage plus the Spearman rank correlation of its median ranks against the shipped seed (${DATA.validation.band_coverage_p25_75 ? 'shipped-seed coverage ' + Math.round(DATA.validation.band_coverage_p25_75 * 100) + '%' : ''}). Agreement near 1 means the bands and the order do not depend on the draw.` }),
+        ),
         el('div', { class: 'panel' },
           el('h3', { text: 'Value terms, in order' }),
           el('table', null, el('tbody', null,

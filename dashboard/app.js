@@ -469,10 +469,24 @@
         ['Re-derivation', `all ${DATA.board_size} implied values re-derive on this page from the printed formulas — 0 mismatches against board.json`],
         ['Board total implied', `${moneyShort(DATA.board_total_implied)} summed across ${DATA.board_size} rows; the never-ranked ${DATA.never_ranked} carry no model number at all`],
       ];
+      const list = el('ul', { class: 'checks' }, checks.map(([name, detail]) =>
+        el('li', null, el('b', { text: name }), el('span', { text: ` — ${detail}`, class: 'sub' }))));
+      // live checksum proof: fetch board.json itself, hash it, compare with the header chip
+      if (DATA.board_checksum && navigator.onLine !== false) {
+        const li = el('li', null, el('b', { text: 'Checksum, verified live' }), el('span', { text: ' — hashing board.json in this page…', class: 'sub' }));
+        list.appendChild(li);
+        fetch('../board.json').then((r) => r.arrayBuffer()).then(async (buf) => {
+          const hex = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 8);
+          const ok = hex === DATA.board_checksum;
+          li.innerHTML = '';
+          li.appendChild(el('b', { text: 'Checksum, verified live' }));
+          li.appendChild(el('span', { text: ` — this page hashed the board.json it was served with: sha256 ${hex} ${ok ? 'matches' : 'DOES NOT match'} the header chip ${DATA.board_checksum}`, class: 'sub' }));
+          li.style.color = ok ? '' : '#a01e1e';
+        }).catch(() => { li.querySelector('span').textContent = ' — board.json could not be fetched from this page (opened as a file); the chip is the build\'s own sha256'; });
+      }
       return el('div', { class: 'integrity' },
         el('h3', { text: 'Integrity strip — what this board guarantees' }),
-        el('ul', { class: 'checks' }, checks.map(([name, detail]) =>
-          el('li', null, el('b', { text: name }), el('span', { text: ` — ${detail}`, class: 'sub' })))),
+        list,
       );
     }
 

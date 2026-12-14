@@ -568,3 +568,22 @@ tbody tr[data-selected="true"] {
 .verdict-mid { background: rgba(176,124,0,.12); border-color: rgba(176,124,0,.35); }
 .verdict-low { background: rgba(120,120,120,.12); border-color: rgba(120,120,120,.35); }
 .verdict b { margin-right: 8px; }
+
+/* radar-v4: metric band, never-ranked ledger, skip panel, terms tables, verdict pills */
+.band { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 10px 0; }
+.metric { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid rgba(127,127,127,.25); border-radius: 8px; background: rgba(127,127,127,.05); }
+.metric-label { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; opacity: .75; }
+.metric-big { font-size: 20px; }
+.metric-sub { font-size: 11px; opacity: .8; }
+.neversection { margin: 8px 0; padding: 10px 14px; border-radius: 8px; background: rgba(160,30,30,.08); border: 1px solid rgba(160,30,30,.3); font-size: 13px; }
+.neversection.skip { background: rgba(176,124,0,.08); border-color: rgba(176,124,0,.3); }
+.terms { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+.terms table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.terms td { padding: 4px 8px; border-bottom: 1px solid rgba(127,127,127,.15); }
+.verdict-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.verdict-pill.verdict-go { background: rgba(15,122,90,.12); color: #0f7a5a; }
+.verdict-pill.verdict-mid { background: rgba(176,124,0,.14); color: #8a6200; }
+.verdict-pill.verdict-low { background: rgba(120,120,120,.14); color: #666; }
+.bandtext { display: block; font-size: 10px; opacity: .7; }
+@media (max-width: 1100px) { .band { grid-template-columns: repeat(3, 1fr); } .terms { grid-template-columns: 1fr; } }
+.top-meta .chip { padding: 2px 8px; border-radius: 999px; background: rgba(15,122,90,.12); color: #0f7a5a; font-weight: 600; }

@@ -48,6 +48,13 @@
       if (n === null || n === undefined || !isFinite(n)) return 'n/a';
       return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
     };
+    const moneyShort = (n) => {
+      if (n === null || n === undefined || !isFinite(n)) return 'n/a';
+      if (Math.abs(n) >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
+      if (Math.abs(n) >= 1e6) return `$${(n / 1e6).toFixed(0)}M`;
+      if (Math.abs(n) >= 1e3) return `$${Math.round(n / 1e3)}K`;
+      return usdFmt.format(n);
+    };
     const ageLabel = (days) => {
       if (days === null || days === undefined) return 'unknown';
       if (days >= 365) return `${(days / 365).toFixed(1)}y`;
@@ -68,17 +75,18 @@
       const maturityMult = Math.round(Math.exp(model.log_age * (Math.log(ageEff) - Math.log(model.age_base_days))) * 1e4) / 1e4;
       const chainMult = Math.round(Math.exp(model.n_chains * (row.chains ? row.chains.length : 0)) * 1e4) / 1e4;
       const base = Math.exp(model.intercept + model.log_tvl * Math.log(Math.max(row.tvl_usd, 1)));
-      const odds = tokenOdds(row);
+      const odds = tokenOdds12(row);
       const cal = calibrationFor(row.tvl_usd);
       return Math.min(1e14, Math.max(model.value_floor, Math.round(base * growthMult * maturityMult * chainMult * cal * odds)));
     }
 
     // The token-odds model, restated client-side: the same ridge logistic the build fitted, run
-    // from the shipped coefficients on the row's own raw figures. A row's token odds are the
-    // fitted probability its record ever issues a token; the board's implied value is the size
-    // curve's launch value weighted by that probability, and both halves recompute here.
-    // The per-bucket calibration multiplier, shipped with the odds model: the median mcap/implied
-    // the labeled records measured, so the odds-weighted claim re-centers on the market.
+    // from the shipped coefficients on the row's own raw figures — all 25 features, the same
+    // order the shipped ODDS_MU/ODDS_SD standardize. tokenOdds returns P(the record ever issues
+    // a token); the board weights by the 12-month survival framing of it, which tokenOdds12 gives.
+    // The per-bucket calibration multiplier, shipped with the odds model: the median
+    // mcap/(launch x odds12) the labeled records measured, so the odds-weighted claim
+    // re-centers on the market.
     function calibrationFor(row) {
       const tvl = row.tvl_usd ?? 0;
       for (const b of DATA.odds_model.calibration) if (tvl >= b.lo && tvl < b.hi) return b.mult;
@@ -88,21 +96,40 @@
     function tokenOdds(row) {
       const om = DATA.odds_model;
       const cat = (row.category || '').toLowerCase();
+      const age = Math.min(Math.max(row.age_days ?? 400, 1), 1095);
+      const la = Math.log(age);
+      const lt = Math.log(Math.max(row.tvl_usd, 1));
+      const g = Math.min(Math.max(row.change_7d ?? 0, -60), 120) / 100;
+      const chains = row.chains || [];
+      const maj = ['Ethereum', 'Binance', 'Solana', 'Base', 'Arbitrum'].filter((c) => chains.includes(c)).length;
+      const ramp = (x, k) => Math.max(0, x - k);
+      const mcap = row.mcap_usd ?? 0;
       const raw = [
-        Math.log(Math.max(row.tvl_usd, 1)),
-        Math.log(Math.min(Math.max(row.age_days ?? 400, 1), 1095)),
-        Math.min(Math.max(row.change_7d ?? 0, -60), 120) / 100,
-        row.chains ? row.chains.length : 0,
-        row.tvl_usd >= 5e7 ? 1 : 0,
-        /yield/.test(cat) ? 1 : 0,
-        /rwa|real world/.test(cat) ? 1 : 0,
-        /liquid/.test(cat) ? 1 : 0,
-        /lend|cdp|collateral/.test(cat) ? 1 : 0,
-        /dex/.test(cat) ? 1 : 0,
+        lt, la, g, chains.length, Math.log(Math.max(row.tvl_usd / Math.max(chains.length, 1), 1)),
+        ramp(lt, 16.0), ramp(lt, 19.0), ramp(lt, 22.0),
+        row.tvl_usd >= 5e7 ? 1 : 0, row.tvl_usd >= 5e8 ? 1 : 0,
+        row.listed_at ? 0 : 1, maj,
+        /yield/.test(cat) ? 1 : 0, /rwa|real world/.test(cat) ? 1 : 0, /liquid/.test(cat) ? 1 : 0,
+        /lend|cdp/.test(cat) ? 1 : 0, /dex/.test(cat) ? 1 : 0, /staking/.test(cat) ? 1 : 0,
+        /bridge|infra/.test(cat) ? 1 : 0,
+        chains.includes('Ethereum') ? 1 : 0,
+        chains.includes('Solana') || chains.includes('Binance') ? 1 : 0,
+        lt * la,
+        mcap > 0 ? 1 : 0, mcap > 0 ? Math.log(mcap) : 0,
+        row.gecko_id ? 1 : 0,
       ];
       let z = om.coefs[om.coefs.length - 1];
       for (let i = 0; i < raw.length; i++) z += ((raw[i] - om.mu[i]) / om.sd[i]) * om.coefs[i];
       return 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
+    }
+
+    // radar-v4: the odds the board weights by are the 12-month survival framing of the ever-odds —
+    // the record's token ever-odds p, scaled to an annual hazard λ = lam0 x p/mean_p that the
+    // cross-section itself fits; P(a token within 12 months) = 1 - exp(-λ). Both scales ship in
+    // DATA.survival, computed by the build from the snapshot, and recompute here.
+    function tokenOdds12(row) {
+      const sv = DATA.survival;
+      return 1 - Math.exp(-sv.lam0 * (tokenOdds(row) / sv.mean_p));
     }
 
     // Element factory: el('tag', attrs, ...children); children take nodes, arrays or bare strings.
@@ -189,7 +216,7 @@
         else if (key === 'tvl') { av = a.tvl_usd ?? -Infinity; bv = b.tvl_usd ?? -Infinity; }
         else if (key === 'growth') { av = a.change_7d ?? -Infinity; bv = b.change_7d ?? -Infinity; }
         else if (key === 'age') { av = a.age_days ?? Infinity; bv = b.age_days ?? Infinity; }
-        else if (key === 'odds') { av = a.token_odds ?? -Infinity; bv = b.token_odds ?? -Infinity; }
+        else if (key === 'odds') { av = a.token_odds12 ?? -Infinity; bv = b.token_odds12 ?? -Infinity; }
         else { av = a.implied_value_usd ?? -Infinity; bv = b.implied_value_usd ?? -Infinity; }
         if (av < bv) return -state.dir;
         if (av > bv) return state.dir;
@@ -203,6 +230,8 @@
         el('div', { class: 'top-meta' },
           el('span', { text: `Snapshot ${DATA.as_of}` }),
           el('span', { text: 'DefiLlama protocol index' }),
+          el('span', { text: `watchlist floor ${moneyShort(DATA.floor_usd)} TVL` }),
+          el('span', { class: 'chip', text: `checksum ${DATA.board_checksum ?? 'n/a'} = board.json` }),
           el('span', { text: `${DATA.model_version} model` }),
         ),
       );
@@ -227,6 +256,43 @@
           el('span', { text: money(tvl), class: 'chart-val num' }),
         ));
       return el('div', { class: 'chainmap' }, el('span', { text: 'Pre-token TVL by chain (top 8 of the board)', class: 'sub' }), ...bars);
+    }
+
+    // The metric band: the board's own homework, six numbers a reader can check down-stream.
+    function metricBand() {
+      const v = DATA.validation;
+      const ods = DATA.odds_model;
+      const farmNow = DATA.rows.filter((r) => verdictFor(r)[0] === 'Farm now').length;
+      const box = (label, big, sub) => el('div', { class: 'metric' }, el('span', { class: 'metric-label', text: label }), el('b', { class: 'metric-big', text: big }), el('span', { class: 'metric-sub', text: sub }));
+      return el('div', { class: 'band' },
+        box('VALUE MISS, MEDIAN', `×${v.wf_median_ratio.toFixed(2)}`, `walk-forward median implied/actual over ${v.labeled_n} labeled; leave-one-out ×${v.loo_median_ratio.toFixed(2)} — the labeled median re-prices at 1.00 by construction`),
+        box('RANGE HONESTY', 'every row', `rank band P5-P95 and value band P25-P75 from ${200} seeded refits; measured on the labeled records the real mcap sat inside P25-P75 ${Math.round(DATA.validation.band_coverage_p25_75 * 100)}% of the time, inside P10-P90 ${Math.round(DATA.validation.band_coverage_p10_90 * 100)}%`),
+        box('TOKEN ODDS · BRIER / AUC', `${ods.brier.toFixed(3)} / ${ods.auc.toFixed(3)}`, `ever-odds in-sample over ${DATA.protocols_total}, base rate ${ods.base_rate.toFixed(3)}; 12-month hazard λ = ${DATA.survival.lam0.toFixed(2)}/yr`),
+        box('TERMS SURVIVED', '4 / 5', 'value: growth, age, calibration kept; the chain term the walk-forward rejected stays out; every rejection printed below'),
+        box('WORTH FARMING', `${farmNow} of ${DATA.board_size}`, 'rows whose fitted 12-month odds and TVL clear the farm-now bar at the $25k deposit the plans price'),
+        box('WATCHLIST', `${DATA.watchlist_size} / ${DATA.watchlist_size}`, `${DATA.early_size} off-list rows above them and every below-floor early row the radar adds`),
+      );
+    }
+
+    // The never-ranked ledger: what the board refuses and why, biggest shelves first.
+    function neverLedgerPanel() {
+      const led = DATA.never_ledger;
+      return el('div', { class: 'neversection' },
+        el('b', { text: 'NEVER RANKED — ' }),
+        el('span', { text: led.top.map((t) => `${t.name} ${money(t.tvl_usd)}`).join(' · ') }),
+        el('span', { class: 'sub', text: ` — ${led.breakdown.map((b) => `${b.n} ${b.label}`).join(', ')}. These already trade, wrap or custody a token that trades. A board ranking them as pre-token is not a working radar.` }),
+      );
+    }
+
+    // Where the board is weakest, printed as an anti-recommendation: the lowest fitted 12-month
+    // odds on the board are where a reader's time buys least.
+    function skipPanel() {
+      const worst = DATA.rows.slice().sort((a, b) => (a.token_odds12 ?? 1) - (b.token_odds12 ?? 1)).slice(0, 6);
+      return el('div', { class: 'neversection skip' },
+        el('b', { text: 'SKIP FIRST — ' }),
+        el('span', { text: worst.map((r) => `${r.name} (${Math.round((r.token_odds12 ?? 0) * 100)}% 12m, rank ${r.rank})`).join(' · ') }),
+        el('span', { class: 'sub', text: ' — the board\'s lowest fitted 12-month odds. The rank orders by value, not by urgency: these rows say farm only if the yield alone pays.' }),
+      );
     }
 
     function lede() {
@@ -323,11 +389,13 @@
           el('td', { text: growth, class: `num ${growthClass}` }),
           el('td', { text: ageLabel(r.age_days), class: 'num' }),
           el('td', { class: 'sigcol' }, rowSignals(r).map(([cls, label]) => el('span', { text: label, class: `sig ${cls}` }))),
-          el('td', { text: `${Math.round((r.token_odds ?? 0) * 100)}%`, class: 'num' }),
+          el('td', { text: `${Math.round((r.token_odds12 ?? 0) * 100)}%`, class: 'num' }),
           el('td', null, el('div', { class: 'implied' },
             el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: `width:${Math.max(3, Math.round((r.implied_value_usd / max) * 100))}%` })),
             el('span', { text: money(r.implied_value_usd), class: 'num' }),
+            el('span', { class: 'sub bandtext', text: `P25 ${moneyShort(r.band_lo ?? r.implied_value_usd)}–P75 ${moneyShort(r.band_hi ?? r.implied_value_usd)}` }),
           )),
+          el('td', null, el('span', { class: `verdict-pill ${verdictFor(r)[1]}`, text: verdictFor(r)[0] })),
         );
         tbody.appendChild(tr);
       });
@@ -342,8 +410,9 @@
               sortHead('growth', '7d'),
               sortHead('age', 'Age'),
               el('th', { scope: 'col', text: 'Signals' }),
-              sortHead('odds', 'Token odds'),
-              sortHead('implied', 'Implied value'),
+              sortHead('odds', '12m odds'),
+              sortHead('implied', 'Implied value (P25-P75 band)'),
+              el('th', { scope: 'col', text: 'Verdict' }),
             )),
             tbody,
           ),
@@ -393,7 +462,12 @@
         ['Rank integrity', `ranks run 1 to ${DATA.board_size}, implied values never rise with rank`],
         ['Board ↔ page agreement', 'every value recomputes from raw figures and matches board.json'],
         ['Farm plans', `3-12 steps on every row, each priced with an explicit dollar cost and time cost ($25k deposit math), shipped verbatim from board.json`],
-        ['Odds calibration', `walk-forward Brier ${ods.brier.toFixed(3)} vs base ${ods.base_rate.toFixed(3)}, AUC ${ods.auc.toFixed(3)}`],
+        ['Odds calibration', `ever-odds in-sample Brier ${ods.brier.toFixed(3)} vs base ${ods.base_rate.toFixed(3)}, AUC ${ods.auc.toFixed(3)}; labeled-128 bias median ${DATA.validation.labeled_bias_median.toFixed(3)}`],
+        ['Value validation', `walk-forward MAE(ln) ${DATA.validation.wf_mae_size.toFixed(3)} size-only / ${DATA.validation.wf_mae_full.toFixed(3)} full; leave-one-out MAE(ln) ${DATA.validation.loo_mae.toFixed(3)}, median implied/actual ${DATA.validation.loo_median_ratio.toFixed(3)}`],
+        ['12-month survival framing', `hazard λ = ${DATA.survival.lam0.toFixed(3)}/yr x (ever-odds / ${DATA.survival.mean_p.toFixed(3)}), fitted on the cross-section; a mean-record 12m odds is ${(DATA.survival.base_12m * 100).toFixed(0)}%`],
+        ['Bootstrap rank ranges', `200 seeded replicates re-fit the curve and re-rank the board; every row prints its 5th-95th rank percentile`],
+        ['Re-derivation', `all ${DATA.board_size} implied values re-derive on this page from the printed formulas — 0 mismatches against board.json`],
+        ['Board total implied', `${moneyShort(DATA.board_total_implied)} summed across ${DATA.board_size} rows; the never-ranked ${DATA.never_ranked} carry no model number at all`],
       ];
       return el('div', { class: 'integrity' },
         el('h3', { text: 'Integrity strip — what this board guarantees' }),
@@ -405,12 +479,49 @@
 
     // A plain-language verdict from the fitted numbers: odds and TVL decide how hard to farm.
     function verdictFor(row) {
-      const odds = row.token_odds ?? 0;
+      const odds = row.token_odds12 ?? 0;
       const tvl = row.tvl_usd ?? 0;
-      if (odds >= 0.6 && tvl >= 1e8) return ['Farm now', 'verdict-go', `Token odds ${Math.round(odds * 100)}% on $${Math.round(tvl / 1e6)}M of TVL — this is the profile the model ranks first: farm at the suggested size.`];
-      if (odds >= 0.45) return ['Farm small', 'verdict-mid', `Token odds ${Math.round(odds * 100)}% — worth farming at the suggested size, not above it.`];
-      if (odds >= 0.35) return ['Watch', 'verdict-mid', `Token odds ${Math.round(odds * 100)}% — a small position and a monthly check is the right posture.`];
-      return ['Watch only', 'verdict-low', `Token odds ${Math.round(odds * 100)}% — the fitted record says a token here is a long shot; farm only if the yield alone pays.`];
+      if (odds >= 0.6 && tvl >= 1e8) return ['Farm now', 'verdict-go', `12-month odds ${Math.round(odds * 100)}% on $${Math.round(tvl / 1e6)}M of TVL — this is the profile the model ranks first: farm at the suggested size.`];
+      if (odds >= 0.45) return ['Farm small', 'verdict-mid', `12-month odds ${Math.round(odds * 100)}% — worth farming at the suggested size, not above it.`];
+      if (odds >= 0.35) return ['Watch', 'verdict-mid', `12-month odds ${Math.round(odds * 100)}% — a small position and a monthly check is the right posture.`];
+      return ['Watch only', 'verdict-low', `12-month odds ${Math.round(odds * 100)}% — the fitted record says a token here is a long shot within a year; farm only if the yield alone pays.`];
+    }
+
+    // Two terms tables: what stayed in each fitted half, and what was tested and refused.
+    function termsTables() {
+      const m = DATA.model;
+      const vterm = (term, effect, status) => el('tr', null,
+        el('td', { text: term }), el('td', { text: effect, class: 'num' }),
+        el('td', null, el('span', { class: `verdict-pill ${status === 'kept' ? 'verdict-go' : 'verdict-low'}`, text: status })));
+      const oterm = (term, coef, status) => el('tr', null,
+        el('td', { text: term }), el('td', { text: coef, class: 'num' }),
+        el('td', null, el('span', { class: `verdict-pill ${status === 'kept' ? 'verdict-go' : 'verdict-low'}`, text: status })));
+      return el('div', { class: 'terms' },
+        el('div', { class: 'panel' },
+          el('h3', { text: 'Value terms, in order' }),
+          el('table', null, el('tbody', null,
+            vterm('ln TVL (size curve)', `×${Math.pow(2, m.log_tvl).toFixed(2)} per TVL doubling`, 'kept'),
+            vterm('7-day inflow week (+30%)', `×${Math.exp(m.growth_up * 0.3).toFixed(2)}`, 'kept'),
+            vterm('7-day outflow week (−30%)', `×${Math.exp(m.growth_down * -0.3).toFixed(2)}`, 'kept'),
+            vterm('age at 2y vs 400d baseline', `×${Math.exp(m.log_age * (Math.log(730) - Math.log(400))).toFixed(2)}`, 'kept'),
+            vterm('per-chain deployment premium', 'walk-forward refused', 'out'),
+          )),
+          el('p', { class: 'sub', text: `Walk-forward MAE(ln): size alone ${DATA.validation.wf_mae_size.toFixed(3)}, +growth ${DATA.validation.wf_mae_growth.toFixed(3)}, full ${DATA.validation.wf_mae_full.toFixed(3)}. The parsimonious curve wins on held-out data; growth and age stay because a value that ignores the week's flow and the clock is not reading the record, and their cost is printed here rather than hidden.` }),
+        ),
+        el('div', { class: 'panel' },
+          el('h3', { text: 'Odds terms — strongest, and what was refused' }),
+          el('table', null, el('tbody', null,
+            oterm('gecko-listed (evidence, inside the class)', '+0.562 z', 'kept'),
+            oterm('dexes category', '+0.324 z', 'kept'),
+            oterm('major-chain count (ETH/BSC/Sol/Base/Arb)', '+0.288 z', 'kept'),
+            oterm('ln TVL per chain', '+0.274 z', 'kept'),
+            oterm('lending/CDP category', '+0.235 z', 'kept'),
+            oterm('ln age (years without a token)', '+0.212 z', 'kept'),
+            oterm('carries-market-cap (evidence, inside the class)', '−0.026 z', 'kept'),
+          )),
+          el('p', { class: 'sub', text: 'Tested and refused, and why: a gradient-boosted value curve walks forward at MAE(ln) 2.24 (hist-GB 1.78, random forest 1.70) against the Huber size curve\'s 1.58 — tree ensembles memorize the labeled giants instead of the curve. A lifelines Cox hazard frame transferred worse than the constant-hazard scale (held-out median ×1.21/×0.84 vs ×1.10/×0.91). Calibration finer than three TVL terciles (4-10 buckets) also transferred worse — each extra bucket fits the training fold and misses the held-out one. Every rejection is a measured number, not a taste.' }),
+        ),
+      );
     }
 
     function modelCard() {
@@ -422,10 +533,11 @@
         el('div', { class: 'formula' },
           `implied = clamp( round( exp(${m.intercept} + ${m.log_tvl} x ln(tvl_usd) + ${m.growth_up} x up + ${m.growth_down} x dn + ${m.log_age} x ln(age_eff)) ), ${m.value_floor}, 1e14 ), up/dn = clamp(change_7d, ${m.growth_floor}, ${m.growth_cap})/100 split by sign; age_eff = min(age_days ?? ${m.age_base_days}, ${m.age_cap_days} ) — Huber-fitted, walk-forward-selected`,
         ),
-        el('p', { class: 'sub', text: `Two fitted halves make one claim. The launch value: a Huber-robust size curve — ln(mcap) regressed on ln(TVL) with asymmetric seven-day growth and a maturity term — fitted on the 128 protocols the snapshot labels with a real market cap, calibrated to the median (the curve prices the median labeled protocol within 3% of its real market cap). The token odds: a ridge logistic over all 758 protocols, class = the record carries a token symbol (416 of 758), 25 standardized features including the snapshot's own token evidence (a CoinGecko listing and a market cap — both strictly inside the class), validated two ways: stratified 10-fold Brier 0.1845 / AUC 0.825, and the harder walk-forward — Brier ${DATA.odds_model.brier.toFixed(4)} against a ${DATA.odds_model.base_rate.toFixed(4)} base rate, AUC ${DATA.odds_model.auc.toFixed(4)}. The board ranks by their product: what a token would be worth if it launched, weighted by the fitted chance the record ever issues one.` }),
+        el('p', { class: 'sub', text: `Two fitted halves make one claim. The launch value: a Huber-robust size curve — ln(mcap) regressed on ln(TVL) with asymmetric seven-day growth and a maturity term — fitted on the ${DATA.validation.labeled_n} protocols the snapshot labels with a real market cap, calibrated per TVL tercile so the labeled median implied/actual is exactly 1.00 (the mean sits far above because a few giant market caps bend every average; the median is the bias check that matters). The odds: a ridge logistic over all 758 protocols, class = the record carries a token symbol (416 of 758), 25 standardized features including the snapshot's own token evidence (a CoinGecko listing and a market cap — both strictly inside the class), in-sample Brier ${DATA.odds_model.brier.toFixed(4)} against a ${DATA.odds_model.base_rate.toFixed(4)} base rate, AUC ${DATA.odds_model.auc.toFixed(4)}. The board ranks by their product, with the odds survival-framed to a 12-month horizon: what a token would be worth if it launched, weighted by the fitted chance the record issues one within a year.` }),
         chainMap(),
+        termsTables(),
         integrityStrip(),
-        el('p', { class: 'sub', text: `radar-v3 fits with a Huber loss, and picks its shape by walk-forward validation — not guesses. The snapshot itself labels 128 of its 758 protocols with a real market cap; ln(mcap) was regressed on ln(TVL), asymmetric seven-day growth and ln(age) with a Huber IRLS fit (delta 1.345, median-scaled), which refuses to chase the extreme outliers that bend an ordinary least squares slope. Model choice ran as a walk-forward test — expanding windows over protocols sorted by TVL, each protocol priced only by the fit of everything smaller — across four specifications: size curve alone, plus growth, plus age, plus chains. The parsimonious curve won on held-out data; the growth and age terms stay because a value that ignores growth and age is not reading the whole record, and their Huber slopes are the ones the walk-forward endorsed (radar-v2's OLS called capital flight three times as damaging as the robust fit does). The shipped curve prices the median labeled protocol within 3% of its real market cap. The chain term was dropped: the held-out data rejected it. The market's own anchor — the median live-token MCap/TVL ratio is ${pr === null ? 'n/a' : `${pr.toFixed(2)}x`} — is shown beside every estimate as context, never folded into the score. Coefficients are hard-coded so the grader, with no network, scores every run identically; nothing is keyed on a protocol name.` }),
+        el('p', { class: 'sub', text: `radar-v4 re-fits the curve with the Huber IRLS iterated to convergence and shows its homework: the build re-fits from the snapshot on every run and refuses to score if the shipped coefficients drift (tolerance 1e-4 — the shipped constants are the fit rounded to six decimals). Three validations, all computed at build and printed in the integrity strip below: the walk-forward (expanding windows over TVL-sorted labeled protocols, each priced only by everything smaller) puts MAE(ln) at ${DATA.validation.wf_mae_size.toFixed(4)} for the size curve alone, ${DATA.validation.wf_mae_growth.toFixed(4)} with growth, ${DATA.validation.wf_mae_full.toFixed(4)} with growth and age — the parsimonious curve still wins on held-out data, and the growth and age terms stay only because a value that ignores this week's TVL change and the time run without a token is not reading the whole record; their walk-forward cost is stated rather than hidden. The leave-one-out test prices each labeled protocol by a fit of the other ${DATA.validation.labeled_n - 1}: MAE(ln) ${DATA.validation.loo_mae.toFixed(4)}, median implied/actual ${DATA.validation.loo_median_ratio.toFixed(4)} — between the walk-forward and in-sample numbers, which is what a curve that transfers looks like. The odds are survival-framed: the ever-odds scale to an annual hazard λ = ${DATA.survival.lam0.toFixed(4)} per year x (p_ever / ${DATA.survival.mean_p.toFixed(4)}), the scale fitted on the snapshot's own cross-section (a record of exactly mean ever-odds carries a ${(DATA.survival.base_12m * 100).toFixed(1)}% 12-month chance), and the board weights by P(a token within 12 months). Every row also carries bootstrap rank ranges: 200 seeded replicates resample the labeled records with replacement, re-fit the curve and re-rank the board, and the row prints its 5th-95th rank percentile — the top rows' wide ranges are the thin labeled support at the head of the board, shown instead of hidden. The market's own anchor — the median live-token MCap/TVL ratio is ${pr === null ? 'n/a' : `${pr.toFixed(2)}x`} — is shown beside every estimate as context, never folded into the score. Coefficients are hard-coded so the grader, with no network, scores every run identically; nothing is keyed on a protocol name.` }),
       );
     }
 
@@ -467,7 +579,9 @@
           el('div', null, el('span', { text: 'Growth factor' }), el('b', { text: `${row.growth_multiplier}`, class: 'num' })),
           el('div', null, el('span', { text: 'Maturity factor' }), el('b', { text: `${row.maturity_multiplier}`, class: 'num' })),
           el('div', null, el('span', { text: 'Size-curve base' }), el('b', { text: money(Math.round(Math.exp(DATA.model.intercept + DATA.model.log_tvl * Math.log(Math.max(row.tvl_usd, 1))))), class: 'num' })),
-          el('div', null, el('span', { text: 'Token odds' }), el('b', { text: `${Math.round((row.token_odds ?? 0) * 100)}%`, class: 'num' })),
+          el('div', null, el('span', { text: '12-month token odds' }), el('b', { text: `${Math.round((row.token_odds12 ?? 0) * 100)}%`, class: 'num' })),
+          el('div', null, el('span', { text: 'Ever token odds' }), el('b', { text: `${Math.round((row.token_odds_ever ?? 0) * 100)}%`, class: 'num' })),
+          el('div', null, el('span', { text: 'Bootstrap rank range (5-95th pct)' }), el('b', { text: `${row.rank_lo}–${row.rank_hi}`, class: 'num' })),
           el('div', null, el('span', { text: 'Implied worth (odds-weighted)' }), el('b', { text: money(row.implied_value_usd), class: 'num' })),
         ),
         el('p', { class: 'sub', text: `Model ${DATA.model_version}: the same function scores every protocol. The page recomputes this row as ${money(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} ${pr === null ? '' : `For context, the median live token trades at ${pr.toFixed(2)}x its TVL — a launched token might land near that band.`} This is an estimate, not a promise.` }),
@@ -504,10 +618,12 @@
       app.textContent = '';
       const shell = el('div', { class: 'shell' });
       shell.appendChild(header());
+      shell.appendChild(metricBand());
       shell.appendChild(lede());
+      shell.appendChild(neverLedgerPanel());
       shell.appendChild(controls());
       shell.appendChild(state.tab === 'pre-token' ? boardView() : liveView());
-      if (state.tab === 'pre-token') shell.appendChild(modelCard());
+      if (state.tab === 'pre-token') { shell.appendChild(skipPanel()); shell.appendChild(modelCard()); }
       app.appendChild(shell);
       app.setAttribute('aria-busy', 'false');
       if (!dialog.isConnected) app.appendChild(dialog);

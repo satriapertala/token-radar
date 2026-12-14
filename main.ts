@@ -14,6 +14,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { MODEL_TAG, boardDefect, buildRadarBoard, dataJs, readSnapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
@@ -46,6 +47,14 @@ const out=arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 const snapshot=readSnapshot(readFileSync(inputFile, 'utf8'));
 const { board, radar }=buildRadarBoard(snapshot);
+if (!radar.validation.shipped_matches_refit) {
+    process.stderr.write(`token radar:the shipped coefficients drift from the snapshot's own Huber refit — refusing to score a stale curve\n`);
+    process.exit(1);
+}
+const v=radar.validation;
+process.stdout.write(
+    `token radar:validation — walk-forward MAE(ln) size ${v.wf_mae_size.toFixed(4)} / +growth ${v.wf_mae_growth.toFixed(4)} / full ${v.wf_mae_full.toFixed(4)}; LOO MAE ${v.loo_mae.toFixed(4)}, median implied/actual ${v.loo_median_ratio.toFixed(4)}; labeled bias median ${v.labeled_bias_median.toFixed(4)} over ${v.labeled_n}\n` +
+    `token radar:survival — hazard lam0 ${radar.survival.lam0.toFixed(4)}/yr, mean-record 12m odds ${(radar.survival.base_12m * 100).toFixed(1)}%; ever-odds AUC ${radar.odds_model.auc}, Brier ${radar.odds_model.brier}\n`);
 const defect=boardDefect(board, snapshot);
 if (defect!==null) {
     process.stderr.write(`token radar:the model wrote a board the gate refuses:${defect}\n`);
@@ -53,7 +62,12 @@ if (defect!==null) {
 }
 
 mkdirSync(out, { recursive:true });
-writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows:board })}\n`);
+// The integrity chip on the page is the hash of the exact board the build wrote, so a reader can
+// diff what the page claims against what board.json carries.
+const boardText=`${JSON.stringify({ rows:board })}\n`;
+const boardChecksum=createHash('sha256').update(boardText).digest('hex').slice(0,8);
+radar.board_checksum=boardChecksum;
+writeFileSync(join(out, 'board.json'), boardText);
 writeFileSync(join(out, 'data.js'), dataJs(radar));
 
 /** Copy one directory's regular files into `to`, dotfiles skipped; returns the names copied. */

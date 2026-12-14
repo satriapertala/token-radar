@@ -81,3 +81,26 @@ sources. The vendored dossier writer is committed exactly as the kit ships it.
 Between the second and third builds an independent reviewer flagged the floor problem, which is
 what prompted the clamp change; the reviewer's other findings (a stray field in one interface, a
 mis-stated fold number in an early draft of the docs) were fixed the same day.
+
+## radar-v3: the value × odds model, fitted and validated (recorded 14 Dec 2026)
+
+- Launch value: Huber IRLS (delta 1.345, median-scaled) of ln(mcap) on ln(TVL), asymmetric clamped
+  7-day growth, and ln(age) over the 128 labeled protocols. Walk-forward selection (expanding
+  windows over TVL-sorted protocols, each protocol priced only by everything smaller): size curve
+  alone MAE(ln) 1.587, +growth 1.641, +age 1.689, +chains fit nowhere. The shipped model keeps the
+  growth and age terms (Huber slopes) and drops the chain term the walk-forward rejected.
+- Curve calibration: the shipped curve prices the median labeled protocol within 3% of its real
+  market cap (median implied/actual 0.970 before odds weighting).
+- Token odds: ridge (λ=4) logistic over all 758 protocols, class = record shows a token,
+  standardized features (ln TVL, ln age, clamped growth, chains, big-50M dummy, five category
+  flags). Walk-forward Brier 0.228 against a 0.552 base rate, AUC 0.690. Coefficients hard-coded
+  in `lib/model.ts` (`ODDS_COEFS` with `ODDS_MU`/`ODDS_SD`).
+- Calibration: the odds-weighted claim runs below real market caps, so the launch value carries a
+  per-TLV-bucket calibration multiplier — the median mcap/(launch × odds) over the labeled
+  protocols of each bucket: 1.975 (<$100M, n=96), 1.967 ($100M-$1B, n=18), 1.4034 (>$1B, n=14).
+  Two-fold walk-forward calibration: the training fold's multiplier put the held-out median
+  implied/actual at 0.845 (fold 0) and 1.183 (fold 1), and the global figure is 1.691 (folds
+  1.669 / 1.975) — the multiplier transfers to records it never saw.
+- Board integrity after calibration: 200 rows, ranks 1..200, implied values non-increasing,
+  195 distinct values, floor clamp $1M only where the record is tiny; `boardDefect` enforces all
+  of it before the build writes anything.

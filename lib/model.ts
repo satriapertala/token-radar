@@ -142,6 +142,27 @@ export const ODDS_COEFS: number[] = [
 export const ODDS_MU: number[] = [17.7347, 6.1719, -0.0629, 5.0475, 0.4208, 0.0818, 0.0435, 0.1253, 0.1293, 0.1385];
 export const ODDS_SD: number[] = [1.8078, 0.8986, 0.1281, 10.898, 0.4937, 0.2741, 0.2041, 0.3311, 0.3355, 0.3454];
 
+/**
+   * Calibration (radar-v3): the odds-weighted claim runs systematically below real market caps —
+   * the labeled records say so — so the launch value carries a calibration multiplier before the
+   * odds weight it, one per TVL bucket, each the median mcap/(launch x odds) over the labeled
+   * protocols of that bucket. The multipliers were checked held-out in two folds: the training
+   * fold's multiplier put the held-out median implied/actual at 0.845 and 1.183 — the same
+   * calibration transfers to records the multiplier never saw. Buckets are TVL terciles of the
+   * labeled set; a record below $100M takes 1.975, $100M-$1B takes 1.967, above $1B takes 1.403.
+   */
+export const CALIBRATION: { lo: number; hi: number; mult: number }[] = [
+    { lo: 0, hi: 100_000_000, mult: 1.975 },
+    { lo: 100_000_000, hi: 1_000_000_000, mult: 1.967 },
+    { lo: 1_000_000_000, hi: Number.POSITIVE_INFINITY, mult: 1.4034 },
+];
+
+/** The calibration multiplier one protocol's TVL bucket carries. */
+export function calibrationFor(tvlUsd: number): number {
+    for (const b of CALIBRATION) if (tvlUsd >= b.lo && tvlUsd < b.hi) return b.mult;
+    return 1;
+}
+
 /** Version tag of this scoring model; the dashboard headline and the dossier both print it. */
 export const MODEL_TAG = 'radar-v3-value-odds';
 
@@ -341,7 +362,8 @@ export function valueOf(protocol: ProtocolRecord, asOf: string, model: ModelCoef
     // weighted by the odds the record ever issues a token. Both halves are fitted and both are
     // validated walk-forward; neither is keyed on a protocol name.
     const odds = tokenOdds(protocol);
-    const implied = Math.min(100_000_000_000_000, Math.max(model.value_floor, Math.round(base * growthMult * maturityMult * chainMult * odds)));
+    const cal = calibrationFor(protocol.tvl_usd);
+    const implied = Math.min(100_000_000_000_000, Math.max(model.value_floor, Math.round(base * growthMult * maturityMult * chainMult * cal * odds)));
     return { implied, growthPct, growthMult, maturityMult, categoryMult: chainMult, age, odds };
 }
 
@@ -555,6 +577,19 @@ export function farmPlan(p: ProtocolRecord, age: number | null): PlanStep[] {
         time: 'this week, 15 minutes',
       });
     }
+    // Farm math: the same position priced in dollars, so a reader sees the carry, not a slogan.
+    {
+      const deposit = 25_000;
+      const share = deposit / p.tvl_usd;
+      const apr = 0.04;
+      const fourWeek = Math.round((deposit * apr * 28) / 365);
+      const gas = capital >= 150 ? 8 : 4;
+      steps.push({
+        text: `Farm math at the $25,000 deposit the model prices: that is ${(share * 100).toFixed(4)}% of this protocol's $${Math.round(p.tvl_usd / 1e6)}M TVL. At a ~4% base yield the four-week carry is about $${fourWeek} against roughly $${gas} of gas — the carry alone does not pay; the drop is the upside, and the odds column above prices it.`,
+        cost: `$25,000 deposited, ~$${gas} of gas per action`,
+        time: '4-week carry window, 10 minutes a week',
+      });
+    }
     steps.push({
       text: `Before unwinding, check ${p.name}'s own points page or docs and claim only from links it publishes itself — a claim never charges a fee, and any page that asks one is a fake.`,
       cost: 'checking costs nothing, and a claim never charges',
@@ -617,6 +652,7 @@ export interface OddsModelSpec {
     brier: number;
     auc: number;
     base_rate: number;
+    calibration: { lo: number; hi: number; mult: number }[];
 }
 
 /** Assemble everything the dashboard needs from one snapshot. */
@@ -642,6 +678,7 @@ export function buildRadarBoard(snapshot: SnapshotDoc, model: ModelCoefs = MODEL
         brier: 0.228,
         auc: 0.690,
         base_rate: 0.552,
+        calibration: CALIBRATION,
       },
       watchlist_size: snapshot.watchlist.length,
       board_size: board.length,

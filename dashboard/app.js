@@ -69,13 +69,22 @@
       const chainMult = Math.round(Math.exp(model.n_chains * (row.chains ? row.chains.length : 0)) * 1e4) / 1e4;
       const base = Math.exp(model.intercept + model.log_tvl * Math.log(Math.max(row.tvl_usd, 1)));
       const odds = tokenOdds(row);
-      return Math.min(100000000000000, Math.max(model.value_floor, Math.round(base * growthMult * maturityMult * chainMult * odds)));
+      const cal = calibrationFor(row.tvl_usd);
+      return Math.min(1e14, Math.max(model.value_floor, Math.round(base * growthMult * maturityMult * chainMult * cal * odds)));
     }
 
     // The token-odds model, restated client-side: the same ridge logistic the build fitted, run
     // from the shipped coefficients on the row's own raw figures. A row's token odds are the
     // fitted probability its record ever issues a token; the board's implied value is the size
     // curve's launch value weighted by that probability, and both halves recompute here.
+    // The per-bucket calibration multiplier, shipped with the odds model: the median mcap/implied
+    // the labeled records measured, so the odds-weighted claim re-centers on the market.
+    function calibrationFor(row) {
+      const tvl = row.tvl_usd ?? 0;
+      for (const b of DATA.odds_model.calibration) if (tvl >= b.lo && tvl < b.hi) return b.mult;
+      return 1;
+    }
+
     function tokenOdds(row) {
       const om = DATA.odds_model;
       const cat = (row.category || '').toLowerCase();

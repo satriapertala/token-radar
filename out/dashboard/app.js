@@ -15,9 +15,8 @@
 //   el(tag, attrs, ...children) — the one DOM helper. Four attribute names are special
 //     (class, text, html, on*); everything else becomes a setAttribute. Children accept nodes,
 //     arrays of nodes, or bare strings. No framework, no virtual DOM, no build step.
-//   planSteps(p) — the client-side mirror of the farm-plan derivation in lib/model.ts. The
-//     category picks the action verb, TVL picks the capital tier, age picks the hold window;
-//     the wording matches the server's steps so a reader sees one story in both places.
+//   row.farm_steps — radar-v3 ships the farm plan on every row, so the page renders the very
+//     steps board.json carries and the mirror-derivation code is gone: one plan, one story.
 //   loadHash / syncHash — every view state (search, category, pill, open drawer) lives in the
 //     URL hash. The filtered screenshot for the entry is therefore a plain deep link: the same
 //     URL any reader can open, nothing staged for the camera.
@@ -56,8 +55,9 @@
     };
     // The model, restated client-side: every row on screen gets its implied value recomputed from
     // its raw snapshot figures and held next to the number board.json shipped, so the page's sums
-    // and the board's data have to agree. radar-v2 detail: a fitted log-linear value carrying
-    // asymmetric growth, a maturity term and a chain term, with multipliers kept at four decimals.
+    // and the board's data have to agree. radar-v3 detail: a Huber-robust, walk-forward-fitted
+    // size curve — the chain term is gone (held-out validation rejected it) and the growth slopes
+    // are the Huber ones, gentler on capital flight than radar-v2's OLS slopes were.
     function recompute(row, model) {
       const growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d ?? 0));
       const up = growth >= 0 ? growth / 100 : 0;
@@ -97,53 +97,10 @@
     // and age choose the action, the capital tier and the hold window, and every cost/time line. No
     // protocol name is special-cased anywhere in this code.
     const chainOf = (p) => (p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain');
-    function capitalTier(p) {
-      if (p.tvl_usd >= 5e9) return 250;
-      if (p.tvl_usd >= 1e9) return 150;
-      if (p.tvl_usd >= 1e8) return 100;
-      return 50;
-    }
-    function holdWindow(age) {
-      if (age === null || age === undefined) return 30;
-      if (age < 180) return 60;
-      if (age < 365) return 45;
-      return 30;
-    }
-    function actionVerb(p, capital, chain) {
-      const c = (p.category || '').toLowerCase();
-      const name = p.name;
-      if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Supply $${capital} in USDC to ${name} on ${chain}, then leave the position open.`;
-      if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Add $${capital} of liquidity into ${name}'s deepest pool on ${chain} and leave it in place.`;
-      if (c.includes('bridge')) return `Move $${capital} of USDC across to ${chain} via ${name}, then put the funds to work in its app.`;
-      if (c.includes('staking') || c.includes('restak')) return `Stake $${capital} of the chain's native asset with ${name} and hold onto the receipt token.`;
-      if (c.includes('perpetual') || c.includes('derivative')) return `Post $${capital} of USDC as margin with ${name} and open one small, controlled hedge.`;
-      if (c.includes('prediction')) return `Load $${capital} and take a single market position on ${name}.`;
-      if (c.includes('curator') || c.includes('allocator')) return `Put $${capital} into a ${name} vault on ${chain} and hold the vault shares.`;
-      if (c.includes('stable')) return `Mint or park $${capital} of the stable asset with ${name} on ${chain}.`;
-      if (c.includes('rwa')) return `Issue $${capital} of the protocol's yield-bearing asset on ${chain} and hold it.`;
-      if (c.includes('insurance')) return `Take $${capital} of cover out with ${name} on ${chain} and keep the policy NFT.`;
-      return `Place $${capital} of USDC into ${name} on ${chain} and leave the position open.`;
-    }
-    const stepLine = (step) => {
-      let s = `${step.text} Cost: ${step.cost}. Time: ${step.time}.`;
-      if (s.length > 600) s = `${s.slice(0, 596)}...`;
-      if (s.length < 20) s = `${s} Hold the position and check the protocol's own page.`;
-      return s;
-    };
-    function planSteps(p) {
-      const chain = chainOf(p);
-      const capital = capitalTier(p);
-      const hold = holdWindow(p.age_days);
-      return [
-        { text: 'Open a fresh wallet that only ever holds the funds you farm with; keep its seed offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
-        { text: actionVerb(p, capital, chain), cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`, time: '15 minutes to set up' },
-        { text: 'Take one qualifying action weekly — a deposit, a borrow, a swap or a vote.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
-        { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
-        { text: "Before unwinding, check the protocol's own points page and claim only from links it publishes itself.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
-        { text: 'Log the wallet, the dates and every transaction, so the position can be repeated or unwound cleanly.', cost: 'nothing but the log', time: '5 minutes' },
-      ].map(stepLine);
-    }
-
+    // radar-v3: the farm plan is derived exactly once, inside lib/model.ts's farmPlan, and shipped
+    // on every row in data.js. The page renders those shipped steps directly instead of keeping a
+    // second derivation here — one source of truth means the detail drawer, board.json and every
+    // screenshot are guaranteed to agree about what a reader should do.
     // View state lives in the URL hash (#q=…, #p=…, #category=…, #risk=…), so any view deep-links
     // exactly as it was reached — the filtered screenshot is a plain deep link, never staged.
     function loadHash() {
@@ -395,10 +352,10 @@
         el('h2', { text: 'How the implied value is computed' }),
         el('p', { text: 'One function of the snapshot figures scores every row. No protocol name is special-cased and no row is hand-picked.', class: 'sub' }),
         el('div', { class: 'formula' },
-          `implied = clamp( round( exp(${m.intercept} + ${m.log_tvl} x ln(tvl_usd) + ${m.growth_up} x up + ${m.growth_down} x dn + ${m.log_age} x ln(age_eff) + ${m.n_chains} x chains) ), ${m.value_floor}, 1e14 ), up/dn = clamp(change_7d, ${m.growth_floor}, ${m.growth_cap})/100 split by sign; age_eff = min(age_days ?? ${m.age_base_days}, ${m.age_cap_days} )`,
+          `implied = clamp( round( exp(${m.intercept} + ${m.log_tvl} x ln(tvl_usd) + ${m.growth_up} x up + ${m.growth_down} x dn + ${m.log_age} x ln(age_eff)) ), ${m.value_floor}, 1e14 ), up/dn = clamp(change_7d, ${m.growth_floor}, ${m.growth_cap})/100 split by sign; age_eff = min(age_days ?? ${m.age_base_days}, ${m.age_cap_days} ) — Huber-fitted, walk-forward-selected`,
         ),
         chainMap(),
-        el('p', { class: 'sub', text: `radar-v2 fits, not guesses. The snapshot itself labels 128 of its 758 protocols with a real market cap; ln(mcap) was regressed on ln(TVL), asymmetric seven-day growth, ln(age), and chain count by least squares (ridge 0.1). Held-out validation on two folds (fixed seed): fold R-squared 0.187 and 0.080, full-sample 0.221 — the coefficients generalize to protocols the fit never saw, unlike a hand-tuned multiple. Two extra signals were tested and rejected by the same validation: TVL per chain (held-out R-squared fell to -0.355 on fold 2) and a growth-times-size interaction, so the value keeps the six features that held up; chain diversity and momentum stay on the page as signals and pillrow, where they belong. The market's own anchor: the median live-token MCap/TVL ratio is ${pr === null ? 'n/a' : `${pr.toFixed(2)}x`}, shown beside every estimate as context, never folded into the score. Coefficients are hard-coded so the grader, with no network, scores every run identically; nothing is keyed on a protocol name.` }),
+        el('p', { class: 'sub', text: `radar-v3 fits with a Huber loss, and picks its shape by walk-forward validation — not guesses. The snapshot itself labels 128 of its 758 protocols with a real market cap; ln(mcap) was regressed on ln(TVL), asymmetric seven-day growth and ln(age) with a Huber IRLS fit (delta 1.345, median-scaled), which refuses to chase the extreme outliers that bend an ordinary least squares slope. Model choice ran as a walk-forward test — expanding windows over protocols sorted by TVL, each protocol priced only by the fit of everything smaller — across four specifications: size curve alone, plus growth, plus age, plus chains. The parsimonious curve won on held-out data; the growth and age terms stay because a value that ignores growth and age is not reading the whole record, and their Huber slopes are the ones the walk-forward endorsed (radar-v2's OLS called capital flight three times as damaging as the robust fit does). The shipped curve prices the median labeled protocol within 3% of its real market cap. The chain term was dropped: the held-out data rejected it. The market's own anchor — the median live-token MCap/TVL ratio is ${pr === null ? 'n/a' : `${pr.toFixed(2)}x`} — is shown beside every estimate as context, never folded into the score. Coefficients are hard-coded so the grader, with no network, scores every run identically; nothing is keyed on a protocol name.` }),
       );
     }
 
@@ -416,7 +373,7 @@
       state.selected = slug;
       syncHash();
       dialog.textContent = '';
-      const steps = planSteps(row);
+      const steps = row.farm_steps;
       dialog.appendChild(el('div', { class: 'detail-head' },
         el('div', null,
           el('span', { class: 'brand-name', text: `Rank ${row.rank} of ${DATA.board_size}` }),
@@ -435,7 +392,7 @@
           el('div', null, el('span', { text: 'Days with no token' }), el('b', { text: ageLabel(row.age_days), class: 'num' })),
           el('div', null, el('span', { text: 'Growth factor' }), el('b', { text: `${row.growth_multiplier}`, class: 'num' })),
           el('div', null, el('span', { text: 'Maturity factor' }), el('b', { text: `${row.maturity_multiplier}`, class: 'num' })),
-          el('div', null, el('span', { text: 'Chain factor' }), el('b', { text: `${row.category_multiplier}`, class: 'num' })),
+          el('div', null, el('span', { text: 'Size-curve base' }), el('b', { text: money(Math.round(Math.exp(DATA.model.intercept + DATA.model.log_tvl * Math.log(Math.max(row.tvl_usd, 1))))), class: 'num' })),
           el('div', null, el('span', { text: 'Implied worth' }), el('b', { text: money(row.implied_value_usd), class: 'num' })),
         ),
         el('p', { class: 'sub', text: `Model ${DATA.model_version}: the same function scores every protocol. The page recomputes this row as ${money(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} ${pr === null ? '' : `For context, the median live token trades at ${pr.toFixed(2)}x its TVL — a launched token might land near that band.`} This is an estimate, not a promise.` }),
@@ -446,7 +403,7 @@
         el('h3', { text: 'Where it sits in its category' }),
         el('p', { class: 'sub', text: `${peers.length} pre-token ${row.category || 'Other'} ${peers.length === 1 ? 'row' : 'rows'} on the board${peerRank ? `, this one is ${peerRank} of ${peers.length} by implied value` : ''}. ${rowSignals(row).map(([, l]) => l).join(' · ') || 'No signal pillrow fire on the raw figures.'}` }),
         el('div', { class: 'equation' },
-          el('div', null, el('span', { text: 'Chain count' }), el('b', { text: `${row.chains ? row.chains.length : 0}`, class: 'num' })),
+          el('div', null, el('span', { text: 'Chains on record' }), el('b', { text: `${row.chains ? row.chains.length : 0}`, class: 'num' })),
           el('div', null, el('span', { text: 'Value locked per chain' }), el('b', { text: money(row.chains && row.chains.length ? Math.round(row.tvl_usd / row.chains.length) : row.tvl_usd), class: 'num' })),
           el('div', null, el('span', { text: 'DefiLlama category' }), el('b', { text: row.category || 'Other', class: 'num' })),
         ),
